@@ -216,7 +216,7 @@ fn install_nat(env: &mut Env) -> Result<(), String> {
     env.importing = true;
     let fs = VirtualFs::default();
     let mut session = Session::with_env(&fs, Options::default(), env.clone());
-    session.check_source(Some("prelude/nat.ctea"), NAT_PRELUDE_SOURCE, true);
+    session.check_source(Some("prelude/nat.ctea"), NAT_PRELUDE_SOURCE);
     let (checked_env, diagnostics) = session.into_parts();
     if let Some(error) = diagnostics
         .iter()

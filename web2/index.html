@@ -8,80 +8,96 @@
   </head>
   <body>
     <header class="topbar">
-      <div class="brand">
-        <span class="brand-mark">C</span>
-        <span>Cetacea</span>
-        <span class="brand-sub">2</span>
-        <a class="brand-link" href="./tutorial.html" title="New here? A walk through how to use Cetacea">Tutorial</a>
-      </div>
-      <div class="actions">
-        <label class="picker">
-          <span class="visually-hidden">Load example</span>
-          <select id="exampleSelect">
-            <option value="">Load example…</option>
-          </select>
-        </label>
-        <label class="picker">
-          <span class="visually-hidden">Open a file from the book</span>
-          <select id="bookSelect" title="Open one of the book's companion files; this also selects the chapter's section">
-            <option value="">Open a book file…</option>
-            <option id="bookReset" value="reset" hidden disabled>Start this file over</option>
-          </select>
-        </label>
-        <label class="picker">
-          <span>Logic</span>
-          <select id="tierSelect" title="Default logic tier when the file has no `logic` line">
-            <option value="fol">fol</option>
-            <option value="fol_nat">fol_nat</option>
-            <option value="hol">hol</option>
-          </select>
-        </label>
-        <label class="picker">
-          <span>Section</span>
-          <select id="sectionSelect" title="Course section: sets which tactics and library theorems may be used">
-            <option value="">No section rules</option>
-          </select>
-        </label>
-        <button id="checkButton" type="button">Check</button>
-        <button id="hintButton" type="button">Suggest a tactic</button>
-        <button id="shareButton" type="button" title="Copy a link that opens this file">Share</button>
-        <button id="downloadButton" type="button" title="Save the file">Save</button>
-      </div>
+      <div class="brand"><span class="brand-mark" aria-hidden="true">C</span>Cetacea</div>
+      <details id="openMenu">
+        <summary>Open</summary>
+        <div class="picker">
+          <label>Example
+            <select id="exampleSelect"><option value="">Choose an example…</option></select>
+          </label>
+          <label>Proofs, Checked
+            <select id="bookSelect">
+              <option value="">Choose a book file…</option>
+              <option id="bookReset" value="reset" hidden disabled>Start this file over</option>
+            </select>
+          </label>
+        </div>
+      </details>
+      <span id="filename"></span>
+      <nav aria-label="Proof tools">
+        <button id="referenceButton" aria-haspopup="dialog"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14"/></svg>Reference</button>
+        <a href="./tutorial.html" target="_blank" rel="noopener">Tutorial</a>
+        <button id="shareButton" title="Copy a link to this proof">Share</button>
+        <button id="downloadButton" title="Download this proof">Save</button>
+      </nav>
     </header>
     <main class="workspace">
-      <section class="editor-pane" aria-label="Source editor">
-        <div id="editor"></div>
-      </section>
+      <section class="editor-pane" aria-label="Proof editor"><div id="editor"></div></section>
       <aside class="side-pane" aria-label="Proof state">
-        <div id="status" class="status" role="status" aria-live="polite">Loading…</div>
-        <section id="assignmentPanel" class="panel" hidden>
-          <h2>Assignment <span id="assignmentMeta" class="meta"></span></h2>
-          <div id="assignment"></div>
+        <section id="proof" aria-label="Goals">
+          <div id="goalMeta" class="meta"></div>
+          <div id="goals" aria-live="polite"></div>
+          <details id="otherGoals" hidden>
+            <summary></summary>
+            <div></div>
+          </details>
+          <div class="tools">
+            <button id="hintButton" aria-expanded="false" aria-controls="hints" hidden>Suggest a tactic</button>
+            <button id="explainButton" aria-expanded="false" aria-controls="explanation" hidden>Explain</button>
+          </div>
+          <div id="hints" aria-live="polite" hidden></div>
+          <div id="explanation" hidden></div>
         </section>
-        <section id="rulesPanel" class="panel" hidden>
+        <section id="diagnosticPanel" hidden>
+          <h2>Diagnostics</h2>
+          <div id="diagnostics"></div>
+        </section>
+        <details id="assignmentPanel" hidden>
+          <summary>Assignment · <span id="assignmentMeta"></span></summary>
+          <div id="assignment"></div>
+        </details>
+      </aside>
+    </main>
+    <footer>
+      <span id="status" class="status" role="status" aria-live="polite">Loading…</span>
+      <button id="nextGoal" hidden>Next unfinished</button>
+      <button id="checkButton">Check</button>
+      <button id="settingsButton" aria-haspopup="dialog"><span id="logicLabel">Logic &amp; section</span>
+        <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 7h5m4 0h9M3 17h9m4 0h5"/><circle cx="10" cy="7" r="2"/><circle cx="14" cy="17" r="2"/></svg>
+      </button>
+    </footer>
+    <dialog id="settings" aria-labelledby="settingsTitle">
+      <header><h2 id="settingsTitle">Logic and section</h2><form method="dialog"><button aria-label="Close settings">Close</button></form></header>
+      <div class="dialog-content">
+        <div class="picker">
+          <label>Section
+            <select id="sectionSelect"><option value="">No section rules</option></select>
+          </label>
+          <label>Default logic
+            <select id="tierSelect">
+              <option value="fol">First-order logic (fol)</option>
+              <option value="fol_nat">First-order with naturals (fol_nat)</option>
+              <option value="hol">Higher-order logic (hol)</option>
+            </select>
+          </label>
+        </div>
+        <p class="empty" id="logicNote"></p>
+        <section id="rulesPanel" hidden>
           <h2>Section rules <span id="rulesMeta" class="meta"></span></h2>
           <div id="rules"></div>
         </section>
-        <section class="panel">
-          <h2>Goals <span id="goalMeta" class="meta"></span></h2>
-          <div id="goals"><p class="empty">Place the cursor inside a proof.</p></div>
-        </section>
-        <section class="panel">
-          <h2>Diagnostics</h2>
-          <div id="diagnostics"><p class="empty">Nothing to report.</p></div>
-        </section>
-        <section class="panel">
-          <h2>Suggested tactics</h2>
-          <div id="hints"><p class="empty">Press “Suggest a tactic” with the cursor on a proof line. Suggestions are run before they are shown; click one to insert it.</p></div>
-        </section>
-        <section class="panel">
-          <h2>Proof explanation</h2>
-          <div id="explanation"><p class="empty">Place the cursor inside a theorem.</p></div>
-        </section>
-        <section class="panel">
-          <h2>Theorem library</h2>
+      </div>
+    </dialog>
+    <dialog id="reference" aria-labelledby="refTitle">
+      <header><h2 id="refTitle">Reference</h2><form method="dialog"><button aria-label="Close reference">Close</button></form></header>
+      <div class="switcher">
+        <button aria-pressed="true" aria-controls="tactics">Tactics</button>
+        <button aria-pressed="false" aria-controls="theorems">Theorem library</button>
+      </div>
+      <div class="dialog-content">
+        <section id="theorems" hidden>
           <div class="library-controls">
-            <input id="librarySearch" type="search" autocomplete="off" spellcheck="false" placeholder="Search name or statement" />
+            <input id="librarySearch" type="search" autocomplete="off" spellcheck="false" aria-label="Search theorems" placeholder="Search name or statement" />
             <select id="libraryScope" aria-label="Theorem library scope">
               <option value="all">All</option>
               <option value="imported">Imported</option>
@@ -90,8 +106,7 @@
           </div>
           <div id="library"></div>
         </section>
-        <section class="panel">
-          <h2>Tactic reference</h2>
+        <section id="tactics">
           <div class="reference">
             <details><summary><span>Implication and ∀</span><code>intro</code><code>exact</code><code>apply</code></summary>
               <p><code>intro h</code> assumes the premise of an implication, or fixes an arbitrary element for a <code>forall</code>. <code>exact e</code> closes the goal with a hypothesis or theorem. <code>apply e</code> reduces the goal to the premises of <code>e</code>.</p></details>
@@ -113,8 +128,8 @@
               <p><code>have h : P</code> opens a subgoal for <code>P</code>; <code>have h : P := e</code> or <code>:= by</code> with an indented block proves it in place. <code>show P</code> restates the goal. <code>sorry</code> leaves a goal unproved and marks the theorem incomplete.</p></details>
           </div>
         </section>
-      </aside>
-    </main>
+      </div>
+    </dialog>
     <script type="module" src="./app.js"></script>
   </body>
 </html>

@@ -4,11 +4,12 @@
 
 use serde::Serialize;
 
-use hol_elab::{print_term, Status};
+use hol_elab::{print_term, Env, Status};
 use hol_kernel::{Name, Term, TermView};
+use hol_syntax::{parse_file, Command};
 use hol_tactics::Goal;
 
-use crate::{CheckResult, Decl, Diag, FileSystem, GoalView, Options, Session, Severity};
+use crate::{Decl, Diag, FileSystem, GoalView, Options, Session, Severity};
 
 #[derive(Clone, Debug, Serialize)]
 pub struct StepView {
@@ -17,6 +18,9 @@ pub struct StepView {
     pub text: String,
     pub explanation: String,
     pub after: Vec<GoalView>,
+    /// Incoming goals for a sorry or admit, including nested placeholders.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub placeholder: Option<Vec<GoalView>>,
     /// The kernel rules this tactic ran, once the proof is finished:
     /// `imp_intro`, or `and_left ×2` when a rule ran more than once.
     pub rules: Vec<String>,
@@ -78,7 +82,9 @@ pub struct Analysis {
 #[derive(Clone, Debug, Serialize)]
 pub struct Hint {
     pub tactic: String,
-    /// The exact indented text checked at the cursor.
+    /// Replace a placeholder on the cursor line instead of inserting after it.
+    pub replace: bool,
+    /// Indented tactic, with placeholders for any new subgoals when replacing.
     pub insertion: String,
     pub description: String,
     pub closes_goal: bool,
@@ -138,6 +144,7 @@ pub fn analyze(
                 text,
                 explanation,
                 after,
+                placeholder: step.placeholder.then_some(before),
                 rules: kernel.rules,
                 equational_rules: kernel.equational,
                 introduces: kernel.introduces,
@@ -171,7 +178,7 @@ pub fn analyze(
         })
         .collect();
     Analysis {
-        ok: result.ok(),
+        ok: result.ok_with_assignment(assignment.as_ref()),
         tier: result.env.tier.name().to_string(),
         mode: match result.env.mode {
             hol_syntax::Mode::Constructive => "constructive",
@@ -350,7 +357,7 @@ fn explain_step(text: &str, before: &[GoalView], after: &[GoalView]) -> String {
 }
 
 /// Candidate tactics from the shape of a goal.
-fn candidates(goal: &Goal, result: &CheckResult) -> Vec<(String, String)> {
+fn candidates(goal: &Goal, env: &Env) -> Vec<(String, String)> {
     let mut out = Vec::new();
     let target = &goal.target;
     let taken = goal.taken_names();
@@ -456,7 +463,7 @@ fn candidates(goal: &Goal, result: &CheckResult) -> Vec<(String, String)> {
     let Some((head, _)) = target.strip_app().0.as_const() else {
         return out;
     };
-    for info in result.env.theorems() {
+    for info in env.theorems() {
         let mut conclusion = &info.statement;
         while let Some((_, next)) = conclusion.dest_imp() {
             conclusion = next;
@@ -501,7 +508,7 @@ fn same_symbols(a: &Term, b: &Term) -> bool {
 
 /// Tactic hints for the goal at `line`, verified by running each
 /// candidate on the actual proof state: a candidate is offered only if
-/// inserting it after the line makes progress without an error.
+/// the tactic runs without an error at the requested insertion point.
 pub fn hints(
     fs: &dyn FileSystem,
     opts: Options,
@@ -509,28 +516,53 @@ pub fn hints(
     source: &str,
     line: u32,
 ) -> Vec<Hint> {
-    let result = Session::new(fs, opts.clone()).check(path, source);
-    let Some((theorem, goals, indent)) = result.cursor(line) else {
+    // The active theorem can only use its prefix. Check that once, then
+    // replay just this theorem for each insertion, including nested blocks.
+    let parsed = parse_file(source);
+    let commands = &parsed.file.commands;
+    let Some(index) = commands.iter().position(|cmd| {
+        matches!(cmd, Command::Theorem { span, .. } if (span.line..=span.end_line).contains(&line))
+    }) else {
+        return Vec::new();
+    };
+    let span = commands[index].span();
+    let mut prefix = Session::new(fs, opts);
+    prefix.check_root(path, &commands[..index]);
+    // Preserve the tier selected by a logic directive in the prefix.
+    prefix.opts.tier = None;
+    let check = |text: &str| {
+        Session::with_env(fs, prefix.opts.clone(), prefix.env.clone()).check(path, text)
+    };
+    let line = line - span.line + 1;
+    let lines: Vec<_> = source
+        .lines()
+        .skip((span.line - 1) as usize)
+        .take((span.end_line - span.line + 1) as usize)
+        .collect();
+    let result = check(&lines.join("\n"));
+    let Some((theorem, goals, indent, replace)) = result.cursor(line) else {
         return Vec::new();
     };
     let Some(goal) = goals.first() else {
         return Vec::new();
     };
     let padding = " ".repeat(indent);
-    let lines: Vec<_> = source.lines().collect();
+    // Probe immediately before a placeholder. Keeping it during the trial
+    // lets an intermediate tactic leave goals for the student to finish.
+    let line = line - u32::from(replace);
     let (before, after) = lines.split_at((line as usize).min(lines.len()));
     let before = before.join("\n");
     let after = after.join("\n");
     let mut hints = Vec::new();
     let mut seen = std::collections::BTreeSet::new();
-    for (tactic, description) in candidates(goal, &result) {
+    for (tactic, description) in candidates(goal, &prefix.env) {
         if !seen.insert(tactic.clone()) {
             continue;
         }
         let inserted: Vec<_> = tactic.lines().map(|l| format!("{padding}{l}")).collect();
-        let insertion = inserted.join("\n");
+        let mut insertion = inserted.join("\n");
         let candidate_source = format!("{before}\n{insertion}\n{after}\n");
-        let trial = Session::new(fs, opts.clone()).check(path, &candidate_source);
+        let trial = check(&candidate_source);
         let first_inserted = line + 1;
         let last_inserted = line + inserted.len() as u32;
         let errors_at_insert = trial.diagnostics.iter().any(|d| {
@@ -559,8 +591,17 @@ pub fn hints(
         if detour {
             continue;
         }
+        if replace {
+            // Preserve sibling goals and their proofs. A suggestion such as
+            // split replaces one hole with two, while exact leaves none.
+            let new_goals = step.after.len().saturating_sub(step.before.len() - 1);
+            for _ in 0..new_goals {
+                insertion.push_str(&format!("\n{padding}sorry"));
+            }
+        }
         hints.push(Hint {
             tactic,
+            replace,
             insertion,
             description,
             closes_goal: step.after.len() < step.before.len(),

@@ -4,7 +4,7 @@
 
 import { basicSetup } from "https://esm.sh/codemirror@6.0.1";
 import { EditorState, StateField, StateEffect, RangeSetBuilder } from "https://esm.sh/@codemirror/state@6";
-import { EditorView, Decoration, keymap } from "https://esm.sh/@codemirror/view@6";
+import { EditorView, Decoration, keymap, MatchDecorator, ViewPlugin } from "https://esm.sh/@codemirror/view@6";
 import { indentWithTab } from "https://esm.sh/@codemirror/commands@6";
 import { EXAMPLES } from "./examples.js";
 import { COURSE } from "./course.js";
@@ -18,6 +18,12 @@ const STORAGE_SECTION = "cetacea2.section";
 const STORAGE_BOOK_WORK = "cetacea2.book.";
 const STORAGE_BOOK_OPEN = "cetacea2.bookOpen";
 
+const openMenu = document.getElementById("openMenu");
+const reference = document.getElementById("reference");
+const settings = document.getElementById("settings");
+const nextGoal = document.getElementById("nextGoal");
+const otherGoals = document.getElementById("otherGoals");
+const explainButton = document.getElementById("explainButton");
 const statusEl = document.getElementById("status");
 const goalsEl = document.getElementById("goals");
 const goalMetaEl = document.getElementById("goalMeta");
@@ -87,6 +93,7 @@ async function loadFromFragment() {
       console.warn("cetacea: bad share link", error);
     }
   }
+  if (["fol", "fol_nat", "hol"].includes(params.get("tier"))) tierSelect.value = params.get("tier");
   if (params.has("section")) {
     // A shared link pins the section it was written under.
     const id = params.get("section");
@@ -168,7 +175,23 @@ const lineMarks = StateField.define({
 let analysis = null;
 let analysisSource = "";
 let debounceTimer = null;
-let checking = false;
+let analysisEpoch = 0;
+let positionOnOpen = true;
+let exampleName = "";
+let placeholders = [];
+let lastLine = 0;
+
+// Only mark visible text. A comment consumes the rest of its line.
+const syntax = new MatchDecorator({
+  regexp: /--.*|\b(?:sorry|admit|theorem|by|logic|mode|import|def|defrec|data|sort|pred|axiom|intro|exact|apply|split|refl|cases|rewrite|unfold|simp|decide|left|right|trivial|induction|have|show|calc|obtain|assumption|contradiction|funext|by_cases|by_contra|exfalso|revert|show_goal)\b/g,
+  decoration: ([word]) => Decoration.mark({
+    class: word.startsWith("--") ? "cm-comment" : /^(sorry|admit)$/.test(word) ? "cm-hole" : "cm-keyword",
+  }),
+});
+const highlighting = ViewPlugin.fromClass(class {
+  constructor(view) { this.marks = syntax.createDeco(view); }
+  update(update) { this.marks = syntax.updateDeco(update, this.marks); }
+}, { decorations: (plugin) => plugin.marks });
 
 function currentLine() {
   const pos = editor.state.selection.main.head;
@@ -183,19 +206,36 @@ const editor = new EditorView({
       basicSetup,
       keymap.of([indentWithTab]),
       lineMarks,
+      highlighting,
+      EditorView.lineWrapping,
+      EditorView.contentAttributes.of({ "aria-label": "Proof source", spellcheck: "false" }),
       EditorView.updateListener.of((update) => {
         if (update.docChanged) {
           saveSource();
           scheduleAnalysis();
-          clearHints();
         }
         if (update.selectionSet || update.docChanged) {
-          renderCursorPanels();
+          // CodeMirror cannot dispatch line decorations inside its own update.
+          queueMicrotask(() => {
+            if (update.docChanged || lastLine !== currentLine()) clearHints();
+            renderCursorPanels();
+          });
         }
       }),
     ],
   }),
 });
+
+// A wrapped status bar or an on-screen keyboard can shrink the editor
+// after CodeMirror scrolls to the new selection.
+let editorHeight = 0;
+new ResizeObserver(([entry]) => {
+  const height = entry.contentRect.height;
+  if (height < editorHeight) {
+    editor.dispatch({ effects: EditorView.scrollIntoView(editor.state.selection.main.head) });
+  }
+  editorHeight = height;
+}).observe(editor.dom);
 
 function loadSavedSource() {
   try {
@@ -245,7 +285,14 @@ function saveSource() {
 // Replaces the editor's contents. `bookFile` says which of the book's
 // files this is, when it is one; anything else (an example, a shared
 // link) is not saved as work on a book file.
-function setSource(text, bookFile = null) {
+function setSource(text, bookFile = null, name = "") {
+  exampleName = name;
+  openMenu.open = false;
+  positionOnOpen = true;
+  document.querySelector(".side-pane").scrollTop = 0;
+  otherGoals.open = false;
+  explanationEl.hidden = true;
+  explainButton.setAttribute("aria-expanded", "false");
   openBookFile = bookFile;
   try {
     if (bookFile) localStorage.setItem(STORAGE_BOOK_OPEN, bookFile.name);
@@ -272,12 +319,27 @@ function syncBookReset() {
   if (changed) reset.textContent = `Start ${openBookFile.name} over`;
 }
 
-function insertAfterLine(lineNumber, block) {
+function insertHint(lineNumber, hint) {
   const line = editor.state.doc.line(lineNumber);
-  editor.dispatch({
-    changes: { from: line.to, insert: "\n" + block },
-    selection: { anchor: line.to + 1 + block.length },
-  });
+  let from = line.to;
+  let insert = "\n" + hint.insertion;
+  if (hint.replace) {
+    // Keep a trailing comment on the first line of the replacement.
+    const match = line.text.match(/^\s*(?:sorry|admit)\b(.*)$/);
+    if (!match) return;
+    from = line.from;
+    const lines = hint.insertion.split("\n");
+    lines[0] += match[1];
+    insert = lines.join("\n");
+  }
+  const hole = hint.replace && /(?:^|\n)\s*sorry\b/.exec(insert);
+  let anchor = from + (hole ? hole.index + hole[0].length : insert.length);
+  // After closing one branch, continue at the next adjacent placeholder.
+  if (hint.replace && !hole && lineNumber < editor.state.doc.lines) {
+    const next = editor.state.doc.line(lineNumber + 1).text.match(/^\s*(?:sorry|admit)\b/);
+    if (next) anchor += 1 + next[0].length;
+  }
+  editor.dispatch({ changes: { from, to: line.to, insert }, selection: { anchor }, scrollIntoView: true });
   editor.focus();
 }
 
@@ -298,31 +360,42 @@ function options() {
 
 function scheduleAnalysis() {
   clearTimeout(debounceTimer);
+  analysisEpoch++;
   debounceTimer = setTimeout(runAnalysis, 250);
 }
 
 async function runAnalysis() {
+  clearTimeout(debounceTimer);
+  const epoch = ++analysisEpoch;
   const source = editor.state.doc.toString();
-  checking = true;
   statusEl.textContent = "Checking…";
   statusEl.className = "status";
   try {
     const result = await request("analyze", { source, options: options() });
-    if (source !== editor.state.doc.toString()) return; // stale
+    if (epoch !== analysisEpoch) return;
     if (result.error) throw new Error(result.error);
     analysis = result;
     analysisSource = source;
+    placeholders = result.theorems.flatMap(t => t.steps.filter(s => s.placeholder).map(s => s.line)).sort((a, b) => a-b);
     renderStatus();
     renderDiagnostics();
-    renderLibrary();
+    if (reference.open) renderLibrary();
     renderRules();
     renderAssignment();
+    if (positionOnOpen && currentLine() === 1) {
+      const firstError = result.diagnostics.find(d => d.severity === "error" && d.file === "web/main.ctea");
+      const line = firstError?.line || placeholders[0] || result.theorems[0]?.line;
+      if (line) jumpToLine(line, false);
+    }
+    positionOnOpen = false;
     renderCursorPanels();
   } catch (error) {
-    statusEl.textContent = `Checker error: ${error.message}`;
+    if (epoch !== analysisEpoch) return;
+    analysis = null;
+    clearHints();
+    renderCursorPanels();
+    statusEl.textContent = "Checker error: " + error.message;
     statusEl.className = "status error";
-  } finally {
-    checking = false;
   }
 }
 
@@ -340,24 +413,37 @@ function renderStatus() {
   if (axioms) parts.push(`${axioms} axiom${axioms === 1 ? "" : "s"}`);
   if (errors) parts.push(`${errors} error${errors === 1 ? "" : "s"}`);
   if (parts.length === 0) parts.push("no declarations yet");
-  statusEl.textContent = `${parts.join(", ")} · logic ${analysis.tier}, mode ${analysis.mode}`;
-  statusEl.className = "status " + (errors ? "error" : "ok");
+  if (analysis.assignment) parts.push(analysis.assignment.complete ? "assignment complete" : "assignment incomplete");
+  if (!analysis.ok && !errors && !analysis.assignment) parts.push("policy violation");
+  statusEl.textContent = parts.join(" · ");
+  statusEl.className = "status " + (!analysis.ok ? "error" : incomplete ? "incomplete" : "ok");
+  const tiers = { fol: "First-order logic", fol_nat: "First-order + Nat", hol: "Higher-order logic" };
+  const chapter = COURSE.sections.find(s => s.id === sectionSelect.value);
+  const label = (chapter ? chapter.title.split(":")[0] + " · " : "") + (tiers[analysis.tier] || analysis.tier);
+  const settingsLabel = label + (analysis.mode === "classical" ? " · classical" : "");
+  document.getElementById("logicLabel").textContent = settingsLabel;
+  document.getElementById("settingsButton").setAttribute("aria-label", "Logic and section · " + settingsLabel);
+  document.getElementById("logicNote").textContent = "Active logic " + analysis.tier + " · " + analysis.mode +
+    ". A logic declaration in the file overrides the default.";
+  if (!exampleName && analysisSource === EXAMPLES[0].source) exampleName = "Conjunction.ctea";
+  document.getElementById("filename").textContent = openBookFile?.name || assignment?.title || exampleName || "Proof.ctea";
 }
 
 function renderDiagnostics() {
   diagnosticsEl.replaceChildren();
-  const items = analysis.diagnostics;
-  if (items.length === 0) {
-    diagnosticsEl.appendChild(empty("Nothing to report."));
-    updateMarks();
-    return;
-  }
+  const items = [...analysis.diagnostics].sort((a, b) => Number(b.severity === "error") - Number(a.severity === "error"));
+  document.getElementById("diagnosticPanel").hidden = !items.length;
+  if (!items.length) return;
+  const rest = disclosure((items.length - 1) + (items.length === 2 ? " more message" : " more messages"));
   for (const diag of items) {
     const div = document.createElement("div");
     div.className = `diag ${diag.severity}`;
-    const where = document.createElement("div");
+    const local = !diag.file || diag.file === "web/main.ctea";
+    const where = document.createElement(local ? "button" : "div");
     where.className = "where";
     where.textContent = `${diag.severity} · line ${diag.line}`;
+    if (local) where.addEventListener("click", () => jumpToLine(diag.line));
+    else where.prepend(diag.file + " · ");
     const message = document.createElement("div");
     message.textContent = diag.message;
     div.append(where, message);
@@ -379,18 +465,17 @@ function renderDiagnostics() {
       tryEl.appendChild(code);
       div.appendChild(tryEl);
     }
-    div.addEventListener("click", () => jumpToLine(diag.line));
-    diagnosticsEl.appendChild(div);
+    (diag === items[0] ? diagnosticsEl : rest).appendChild(div);
   }
-  updateMarks();
+  if (items.length > 1) diagnosticsEl.append(rest);
 }
 
-function jumpToLine(lineNumber) {
+function jumpToLine(lineNumber, focus = true) {
   const lines = editor.state.doc.lines;
   const clamped = Math.max(1, Math.min(lineNumber, lines));
   const line = editor.state.doc.line(clamped);
   editor.dispatch({ selection: { anchor: line.to }, scrollIntoView: true });
-  editor.focus();
+  if (focus) editor.focus();
 }
 
 function theoremAt(lineNumber) {
@@ -399,6 +484,8 @@ function theoremAt(lineNumber) {
 }
 
 function goalsAt(theorem, lineNumber) {
+  const hole = theorem.steps.findIndex(s => s.line === lineNumber && s.placeholder);
+  if (hole >= 0) return { goals: theorem.steps[hole].placeholder, stepIndex: hole };
   let goals = theorem.initial;
   let stepIndex = -1;
   theorem.steps.forEach((step, index) => {
@@ -410,87 +497,145 @@ function goalsAt(theorem, lineNumber) {
   return { goals, stepIndex };
 }
 
+// Render logical symbols in the reading pane. The source stays exactly as typed.
+function formulaText(text) {
+  return text.replaceAll("<->", "↔").replaceAll("->", "→")
+    .replaceAll("/\\", "∧").replaceAll("\\/", "∨");
+}
+
+function renderGoal(goal) {
+  const block = document.createElement("div");
+  const target = document.createElement("div");
+  target.className = "target";
+  target.textContent = "⊢ " + formulaText(goal.target);
+  block.append(target);
+  const context = document.createElement("div");
+  context.className = "hypotheses";
+  if (goal.hyps.length) {
+    const label = document.createElement("span");
+    label.className = "meta";
+    label.textContent = "Given";
+    context.append(label);
+  }
+  for (const [name, formula] of goal.hyps) {
+    const code = document.createElement("code");
+    code.textContent = name + " : " + formulaText(formula);
+    context.append(code);
+  }
+  if (goal.vars.length) {
+    const vars = document.createElement("code");
+    vars.className = "vars";
+    vars.textContent = goal.vars.join(" · ");
+    context.append(vars);
+  }
+  block.append(context);
+  return block;
+}
+
 function renderCursorPanels() {
+  if (lastLine !== currentLine()) document.querySelector(".side-pane").scrollTop = 0;
+  lastLine = currentLine();
+  nextGoal.hidden = !placeholders.some(line => line !== lastLine);
   if (!analysis || analysisSource !== editor.state.doc.toString()) {
-    goalMetaEl.textContent = checking ? "(checking…)" : "(edited; checking…)";
+    // Keep the last goal in sight during a burst of typing. Never offer
+    // actions against the old document or carry its goal into a new file.
+    goalMetaEl.textContent = analysis ? "Checking…" : "";
+    nextGoal.hidden = hintButton.hidden = explainButton.hidden = true;
+    explanationEl.replaceChildren();
+    otherGoals.hidden = true;
+    if (!analysis || positionOnOpen) goalsEl.replaceChildren();
     return;
   }
-  const lineNumber = currentLine();
-  const theorem = theoremAt(lineNumber);
+  const theorem = theoremAt(lastLine);
   goalsEl.replaceChildren();
-  explanationEl.replaceChildren();
+  if (explanationEl.dataset.theorem !== theorem?.name) {
+    explanationEl.hidden = true;
+    explainButton.setAttribute("aria-expanded", "false");
+    explanationEl.dataset.theorem = theorem?.name || "";
+  }
+  otherGoals.hidden = true;
+  hintButton.hidden = explainButton.hidden = true;
   if (!theorem) {
     goalMetaEl.textContent = "";
-    goalsEl.appendChild(empty("Place the cursor inside a proof."));
-    explanationEl.appendChild(empty("Place the cursor inside a theorem."));
+    if (!analysis.diagnostics.length) goalsEl.append(empty("Place the cursor inside a proof to see its goal."));
     updateMarks();
     return;
   }
-  const { goals, stepIndex } = goalsAt(theorem, lineNumber);
-  goalMetaEl.textContent = `${theorem.name} · ${goals.length} open`;
-  if (goals.length === 0) {
+  const { goals, stepIndex } = goalsAt(theorem, lastLine);
+  const step = theorem.steps[stepIndex];
+  const state = step?.placeholder ? "Unfinished goal" : goals.length ? "Current goal" : "Proof state";
+  goalMetaEl.textContent = state + " · " + theorem.name + " · Line " + lastLine;
+  if (goals.length) {
+    goalsEl.append(renderGoal(goals[0]));
+    hintButton.hidden = false;
+  } else {
+    const decl = analysis.declarations.find(d => !d.is_imported && d.name === theorem.name);
     const done = document.createElement("div");
-    done.className = "goal done";
-    done.textContent = "No goals remain.";
-    goalsEl.appendChild(done);
+    done.className = "target " + (decl?.status === "accepted" ? "done" : "incomplete");
+    done.textContent = decl?.status === "accepted" ? "✓ Proved" :
+      decl?.status === "incomplete" ? "Proof incomplete" : "No open goals here";
+    goalsEl.append(done);
   }
-  goals.forEach((goal, index) => {
-    const div = document.createElement("div");
-    div.className = "goal mono";
-    for (const v of goal.vars) {
-      const line = document.createElement("div");
-      line.className = "hyp";
-      line.textContent = v;
-      div.appendChild(line);
-    }
-    for (const [name, formula] of goal.hyps) {
-      const line = document.createElement("div");
-      line.className = "hyp";
-      const b = document.createElement("b");
-      b.textContent = name;
-      line.append(b, ` : ${formula}`);
-      div.appendChild(line);
-    }
-    const target = document.createElement("div");
-    target.className = "target";
-    target.textContent = (goals.length > 1 ? `[${index + 1}] ` : "") + "⊢ " + goal.target;
-    div.appendChild(target);
-    goalsEl.appendChild(div);
-  });
-  if (theorem.steps.length === 0) {
-    explanationEl.appendChild(empty("This proof has no tactics yet."));
+  if (goals.length > 1) {
+    otherGoals.hidden = false;
+    otherGoals.querySelector("summary").textContent = (goals.length - 1) + (goals.length === 2 ? " more goal" : " more goals");
+    otherGoals.querySelector("div").replaceChildren(...goals.slice(1).map(renderGoal));
   }
-  theorem.steps.forEach((step, index) => {
-    const div = document.createElement("div");
-    div.className = "step" + (index === stepIndex ? " current" : "");
+  explainButton.hidden = !theorem.steps.length;
+  if (!explanationEl.hidden) renderExplanation(theorem, step);
+  updateMarks(step?.line ?? null);
+}
+
+function disclosure(label) {
+  const details = document.createElement("details");
+  const summary = document.createElement("summary");
+  summary.textContent = label;
+  details.append(summary);
+  return details;
+}
+
+function renderExplanation(theorem, current) {
+  const all = disclosure("Full proof");
+  const kernel = disclosure("Kernel details");
+  const [previousProof, previousKernel] = explanationEl.querySelectorAll("details");
+  all.open = previousProof?.open ?? !current;
+  kernel.open = previousKernel?.open ?? false;
+  explanationEl.replaceChildren();
+  if (current) {
+    const reason = document.createElement("p");
+    reason.textContent = current.explanation;
+    explanationEl.append(reason);
+  }
+  for (const step of [...theorem.steps].sort((a, b) => a.line - b.line)) {
+    const row = document.createElement("button");
+    row.className = "step" + (step === current ? " current" : "");
     const code = document.createElement("code");
     code.textContent = step.text;
     const why = document.createElement("span");
     why.className = "why";
     why.textContent = step.explanation;
-    div.append(code, why);
-    // Once the proof is finished, the kernel's recording says which
-    // primitive rules this tactic ran and whether trust entered here.
-    const kernelBits = [];
-    if (step.rules && step.rules.length) kernelBits.push(`kernel rules: ${step.rules.join(", ")}`);
-    if (step.introduces && step.introduces.length) kernelBits.push(`introduces ${step.introduces.join(", ")}`);
-    if (kernelBits.length) {
-      const kernel = document.createElement("span");
-      kernel.className = "kernel" + (step.introduces && step.introduces.length ? " trust" : "");
-      kernel.textContent = kernelBits.join(" · ");
-      div.appendChild(kernel);
+    row.append(code, why);
+    row.addEventListener("click", () => jumpToLine(step.line));
+    all.append(row);
+    const bits = [...step.rules];
+    if (step.equational_rules) bits.push(step.equational_rules + " equational");
+    if (step.introduces.length) bits.push("introduces " + step.introduces.join(", "));
+    if (bits.length) {
+      const info = document.createElement("code");
+      info.className = "kernel" + (step.introduces.length ? " trust" : "");
+      info.textContent = "Line " + step.line + " · " + bits.join(" · ");
+      kernel.append(info);
     }
-    div.addEventListener("click", () => jumpToLine(step.line));
-    explanationEl.appendChild(div);
-  });
-  updateMarks(stepIndex >= 0 ? theorem.steps[stepIndex].line : null);
+  }
+  explanationEl.append(all);
+  if (kernel.childElementCount > 1) explanationEl.append(kernel);
 }
 
 function updateMarks(currentStepLine = null) {
   const marks = [];
   if (analysis) {
     for (const diag of analysis.diagnostics) {
-      if (diag.severity === "error" && diag.line > 0) marks.push({ line: diag.line, kind: "error" });
+      if (diag.severity === "error" && (!diag.file || diag.file === "web/main.ctea") && diag.line > 0) marks.push({ line: diag.line, kind: "error" });
     }
   }
   if (currentStepLine) marks.push({ line: currentStepLine, kind: "step" });
@@ -543,9 +688,9 @@ function renderRules() {
   if (rules.tactics_denied.length) addList("Tactics not allowed:", rules.tactics_denied, "denied");
   const extras = [];
   if (rules.restricts_theorems) {
-    extras.push("Only some library theorems may be cited; the Theorem library below marks the rest. Anything you prove in this file is always usable.");
+    extras.push("The theorem library in Reference marks which theorems you may cite. Anything you prove in this file is always usable.");
   }
-  if (rules.deny_sorry) extras.push("Every proof must be finished: no sorry.");
+  if (rules.deny_sorry) extras.push("Finish every proof without sorry.");
   if (rules.deny_classical) extras.push("Constructive proofs only.");
   for (const text of extras) {
     const note = document.createElement("p");
@@ -562,7 +707,7 @@ function renderAssignment() {
   }
   const report = analysis.assignment;
   assignmentPanel.hidden = false;
-  assignmentMetaEl.textContent = report.complete && report.violations.length === 0 ? "complete" : "not complete";
+  assignmentMetaEl.textContent = report.complete ? "complete" : "not complete";
   assignmentEl.replaceChildren();
   if (report.title) {
     const title = document.createElement("div");
@@ -596,46 +741,51 @@ function renderAssignment() {
 // Hints
 // ---------------------------------------------------------------------
 
-const HINTS_PROMPT = hintsEl.textContent.trim();
 // Suggestions were tested against one version of the file under one set
 // of rules; `hintsEpoch` moves on whenever either changes.
 let hintsEpoch = 0;
 
 function clearHints() {
   hintsEpoch++;
-  hintsEl.replaceChildren(empty(HINTS_PROMPT));
+  hintsEl.hidden = true;
+  hintsEl.replaceChildren();
+  hintButton.setAttribute("aria-expanded", "false");
 }
 
 async function runHints() {
+  if (!hintsEl.hidden) return clearHints();
+  hintsEl.hidden = false;
+  hintButton.setAttribute("aria-expanded", "true");
   const source = editor.state.doc.toString();
   const line = currentLine();
   const epoch = ++hintsEpoch;
   hintsEl.replaceChildren(empty("Trying tactics…"));
-  hintButton.disabled = true;
   try {
     const hints = await request("hints", { source, options: options(), line });
-    if (epoch !== hintsEpoch) return; // the file or the rules changed meanwhile
+    if (epoch !== hintsEpoch || line !== currentLine() || source !== editor.state.doc.toString()) return; // the file or the rules changed meanwhile
     hintsEl.replaceChildren();
     if (!Array.isArray(hints) || hints.length === 0) {
-      hintsEl.appendChild(empty("No suggestion applies to the goal on this line. Try describing the next step yourself, or look at the tactic reference below."));
+      hintsEl.appendChild(empty("No suggestion fits this goal. Open Reference to explore the tactics."));
       return;
     }
     for (const hint of hints) {
-      const div = document.createElement("div");
+      const div = document.createElement("button");
       div.className = "hint" + (hint.closes_goal ? " closes" : "");
       const code = document.createElement("code");
-      code.textContent = hint.tactic.split("\n")[0] + (hint.tactic.includes("\n") ? " …" : "");
+      code.textContent = hint.tactic;
       const why = document.createElement("span");
       why.className = "why";
       why.textContent = hint.description + (hint.closes_goal ? " (closes the goal)" : "");
       div.append(code, why);
-      div.addEventListener("click", () => insertAfterLine(line, hint.insertion));
+      div.addEventListener("click", () => {
+        if (epoch === hintsEpoch && line === currentLine() && source === editor.state.doc.toString()) insertHint(line, hint);
+      });
       hintsEl.appendChild(div);
     }
   } catch (error) {
     if (epoch === hintsEpoch) hintsEl.replaceChildren(empty(`Could not compute hints: ${error.message}`));
   } finally {
-    hintButton.disabled = false;
+    if (epoch === hintsEpoch) hintsEl.firstElementChild?.scrollIntoView({ block: "nearest" });
   }
 }
 
@@ -659,7 +809,7 @@ function renderLibrary() {
     return;
   }
   for (const entry of entries.slice(0, 200)) {
-    const div = document.createElement("div");
+    const div = document.createElement("button");
     div.className = "lib-item";
     const name = document.createElement("span");
     name.className = "name mono";
@@ -673,6 +823,7 @@ function renderLibrary() {
     div.append(name, badge, stmt);
     if (entry.allowed === false) {
       // Out of bounds for the current section: shown, but not insertable.
+      div.disabled = true;
       div.classList.add("unavailable");
       const locked = document.createElement("span");
       locked.className = "badge locked";
@@ -684,6 +835,7 @@ function renderLibrary() {
     }
     div.title = "Click to insert the name at the cursor";
     div.addEventListener("click", () => {
+      reference.close();
       const pos = editor.state.selection.main.head;
       editor.dispatch({ changes: { from: pos, insert: entry.name }, selection: { anchor: pos + entry.name.length } });
       editor.focus();
@@ -713,7 +865,7 @@ for (const [index, example] of EXAMPLES.entries()) {
 exampleSelect.addEventListener("change", () => {
   const index = Number(exampleSelect.value);
   if (Number.isInteger(index) && EXAMPLES[index]) {
-    setSource(EXAMPLES[index].source);
+    setSource(EXAMPLES[index].source, null, index === 0 ? "Conjunction.ctea" : EXAMPLES[index].name);
   }
   exampleSelect.value = "";
 });
@@ -808,6 +960,49 @@ try {
 }
 syncBookReset();
 
+document.addEventListener("click", (event) => {
+  if (!openMenu.contains(event.target)) openMenu.open = false;
+  if (event.target === reference || event.target === settings) {
+    const bounds = event.target.getBoundingClientRect();
+    if (event.clientX < bounds.left || event.clientX > bounds.right ||
+        event.clientY < bounds.top || event.clientY > bounds.bottom) event.target.close();
+  }
+});
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape" && event.target === librarySearchEl) {
+    event.preventDefault();
+    reference.close();
+  }
+  if (openMenu.open && event.key === "Escape") {
+    openMenu.open = false;
+    openMenu.querySelector("summary").focus();
+  }
+});
+
+document.getElementById("settingsButton").addEventListener("click", () => settings.showModal());
+document.getElementById("referenceButton").addEventListener("click", () => {
+  reference.showModal();
+  renderLibrary();
+});
+for (const button of reference.querySelectorAll(".switcher button")) {
+  button.addEventListener("click", () => {
+    for (const option of reference.querySelectorAll(".switcher button")) {
+      option.setAttribute("aria-pressed", String(option === button));
+      document.getElementById(option.getAttribute("aria-controls")).hidden = option !== button;
+    }
+    reference.querySelector(".dialog-content").scrollTop = 0;
+    if (!document.getElementById("theorems").hidden) librarySearchEl.focus();
+  });
+}
+nextGoal.addEventListener("click", () => {
+  if (placeholders.length) jumpToLine(placeholders.find(line => line > currentLine()) || placeholders[0]);
+});
+explainButton.addEventListener("click", () => {
+  explanationEl.hidden = !explanationEl.hidden;
+  explainButton.setAttribute("aria-expanded", String(!explanationEl.hidden));
+  renderCursorPanels();
+  if (!explanationEl.hidden) explanationEl.scrollIntoView({ block: "nearest" });
+});
 checkButton.addEventListener("click", runAnalysis);
 hintButton.addEventListener("click", runHints);
 librarySearchEl.addEventListener("input", renderLibrary);
@@ -818,7 +1013,7 @@ downloadButton.addEventListener("click", () => {
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = url;
-  a.download = "proof.ctea";
+  a.download = openBookFile?.name || "proof.ctea";
   a.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 });
@@ -827,7 +1022,8 @@ shareButton.addEventListener("click", async () => {
   try {
     const params = new URLSearchParams();
     params.set("src", await compressText(editor.state.doc.toString()));
-    if (sectionSelect.value) params.set("section", sectionSelect.value);
+    params.set("section", sectionSelect.value);
+    params.set("tier", tierSelect.value);
     if (assignment) params.set("assignment", await compressText(JSON.stringify(assignment)));
     const url = `${location.origin}${location.pathname}#${params.toString()}`;
     await navigator.clipboard.writeText(url);

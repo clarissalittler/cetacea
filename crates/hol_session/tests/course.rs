@@ -49,7 +49,7 @@ fn manifests_pin_statements_and_imports() {
     assert_eq!(manifest.theorems[0].statement, "P /\\ Q -> Q /\\ P");
     assert_eq!(
         manifest.allowed_imports,
-        vec!["std/prelude.ctea".to_string()]
+        Some(vec!["std/prelude.ctea".to_string()])
     );
     let json = serde_json::to_string(&manifest).unwrap();
     let manifest: Manifest = serde_json::from_str(&json).unwrap();
@@ -74,4 +74,90 @@ fn manifests_pin_statements_and_imports() {
     assert!(!report.complete);
     assert_eq!(report.theorems[0].status, "changed");
     assert_eq!(report.theorems[1].status, "missing");
+}
+
+#[test]
+fn typed_signatures_distinguish_specialization_but_ignore_binder_names() {
+    let skeleton = "logic hol\ntheorem same (A : Type) (x : A) : x = x := by\n  sorry\n";
+    let result = check(skeleton, Policy::default());
+    let manifest = manifest_from_result(&result, "Generic", None);
+    let renamed = check(
+        "logic hol\ntheorem same (B : Type) (y : B) : y = y := by\n  refl\n",
+        Policy::default(),
+    );
+    assert!(check_manifest(&renamed, &manifest).complete);
+    let specialized = check(
+        "logic hol\ntheorem same (x : Nat) : x = x := by\n  refl\n",
+        Policy::default(),
+    );
+    assert_eq!(
+        specialized.decls[0].statement,
+        manifest.theorems[0].statement
+    );
+    let report = check_manifest(&specialized, &manifest);
+    assert_eq!(report.theorems[0].status, "changed");
+    assert!(!report.complete);
+    let unused = check(
+        "logic hol\ntheorem same (A : Type) (x y : A) : x = x := by\n  refl\n",
+        Policy::default(),
+    );
+    assert!(!check_manifest(&unused, &manifest).complete);
+
+    let legacy: Manifest =
+        serde_json::from_str(r#"{"theorems":[{"name":"same","statement":"x = x"}]}"#).unwrap();
+    assert!(check_manifest(&specialized, &legacy).complete);
+    assert!(!check_manifest(&renamed, &legacy).complete);
+}
+
+#[test]
+fn assignment_verdict_requires_every_theorem_and_a_clean_file() {
+    let good = "theorem required : True := by\n  trivial\n";
+    let manifest = manifest_from_result(&check(good, Policy::default()), "Test", None);
+    for source in [
+        "".to_string(),
+        format!("{good}theorem extra : Missing := by\n  trivial\n"),
+        good.replace("trivial", "sorry"),
+    ] {
+        let result = check(&source, Policy::default());
+        let report = check_manifest(&result, &manifest);
+        assert!(!report.complete);
+        assert!(!result.ok_with_assignment(Some(&report)));
+        let analysis = hol_session::analyze(
+            &VirtualFs::default(),
+            Options::default(),
+            None,
+            &source,
+            Some(&manifest),
+        );
+        assert!(!analysis.ok);
+    }
+}
+
+#[test]
+fn manifests_match_direct_imports_exactly_including_cached_checks() {
+    let mut fs = VirtualFs::default();
+    fs.add("lib/local.ctea", "import helper.ctea\n");
+    fs.add("lib/helper.ctea", "");
+    fs.add("local.ctea", "");
+    fs.add("other/lib/local.ctea", "");
+    let fs = fs.freeze();
+    let run = |source: &str| Session::new(&fs, Options::default()).check(Some("hw.ctea"), source);
+    let skeleton = run("import ./lib/./local.ctea\n");
+    let manifest = manifest_from_result(&skeleton, "Imports", None);
+    assert_eq!(
+        manifest.allowed_imports,
+        Some(vec!["lib/local.ctea".to_owned()])
+    );
+    for _ in 0..2 {
+        let same = run("import lib/local.ctea\n");
+        assert!(check_manifest(&same, &manifest).complete);
+    }
+    let none = manifest_from_result(&run(""), "Closed", None);
+    for path in ["local.ctea", "other/lib/local.ctea"] {
+        let submission = run(&format!("import {path}\n"));
+        assert!(submission.ok());
+        assert!(!check_manifest(&submission, &manifest).complete);
+        assert!(!check_manifest(&submission, &none).complete);
+        assert!(check_manifest(&submission, &Manifest::default()).complete);
+    }
 }

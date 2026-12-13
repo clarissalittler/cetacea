@@ -82,6 +82,10 @@ pub struct Policy {
     /// Theorems proved in the submitted file itself are always usable.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub allow_theorems: Option<Vec<String>>,
+    /// Each independent allow list must match the cited name. Keeping
+    /// the lists separate preserves intersections such as and_* and *_comm.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub additional_theorem_lists: Vec<Vec<String>>,
     /// The course section this policy came from, for messages.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub section: Option<String>,
@@ -112,6 +116,16 @@ fn union(into: &mut Vec<String>, from: &[String]) {
         if !into.contains(item) {
             into.push(item.clone());
         }
+    }
+}
+
+fn inherit_list(child: &mut Option<Vec<String>>, parent: &Option<Vec<String>>) {
+    if let Some(parent) = parent {
+        let mut combined = parent.clone();
+        if let Some(items) = child {
+            union(&mut combined, items);
+        }
+        *child = Some(combined);
     }
 }
 
@@ -163,25 +177,13 @@ impl Policy {
             (Some(mine), None) => Some(mine),
             (None, theirs) => theirs.clone(),
         };
-        self.allow_theorems = match (self.allow_theorems.take(), &other.allow_theorems) {
-            (Some(mine), Some(theirs)) => {
-                // Patterns cannot be intersected in general; keep the
-                // entries of each list that the other list also matches.
-                let mut kept: Vec<String> = mine
-                    .iter()
-                    .filter(|p| theirs.iter().any(|q| pattern_matches(q, p) || q == *p))
-                    .cloned()
-                    .collect();
-                for pattern in theirs {
-                    if mine.iter().any(|q| pattern_matches(q, pattern)) && !kept.contains(pattern) {
-                        kept.push(pattern.clone());
-                    }
-                }
-                Some(kept)
+        for list in other.theorem_allow_lists() {
+            if self.allow_theorems.is_none() {
+                self.allow_theorems = Some(list.clone());
+            } else if !self.theorem_allow_lists().any(|existing| existing == list) {
+                self.additional_theorem_lists.push(list.clone());
             }
-            (Some(mine), None) => Some(mine),
-            (None, theirs) => theirs.clone(),
-        };
+        }
         if self.section.is_none() {
             self.section = other.section.clone();
         }
@@ -195,30 +197,23 @@ impl Policy {
         self.deny_axioms |= parent.deny_axioms;
         self.deny_classical |= parent.deny_classical;
         self.advisory |= parent.advisory;
+        self.additional_theorem_lists
+            .extend(parent.additional_theorem_lists.iter().cloned());
         let mut deny_tactics = parent.deny_tactics.clone();
         union(&mut deny_tactics, &self.deny_tactics);
         self.deny_tactics = deny_tactics;
         let mut deny_theorems = parent.deny_theorems.clone();
         union(&mut deny_theorems, &self.deny_theorems);
         self.deny_theorems = deny_theorems;
-        self.allow_tactics = match (&parent.allow_tactics, self.allow_tactics.take()) {
-            (Some(theirs), Some(mine)) => {
-                let mut all = theirs.clone();
-                union(&mut all, &mine);
-                Some(all)
-            }
-            (Some(theirs), None) => Some(theirs.clone()),
-            (None, mine) => mine,
-        };
-        self.allow_theorems = match (&parent.allow_theorems, self.allow_theorems.take()) {
-            (Some(theirs), Some(mine)) => {
-                let mut all = theirs.clone();
-                union(&mut all, &mine);
-                Some(all)
-            }
-            (Some(theirs), None) => Some(theirs.clone()),
-            (None, mine) => mine,
-        };
+        inherit_list(&mut self.allow_tactics, &parent.allow_tactics);
+        inherit_list(&mut self.allow_theorems, &parent.allow_theorems);
+    }
+
+    /// Each list is an alternative set of patterns. A name has to satisfy all lists.
+    pub fn theorem_allow_lists(&self) -> impl Iterator<Item = &Vec<String>> {
+        self.allow_theorems
+            .iter()
+            .chain(&self.additional_theorem_lists)
     }
 
     /// Why `tactic` may not be used, or `None` when it may.
@@ -261,18 +256,19 @@ impl Policy {
                 self.source_label()
             ));
         }
-        match &self.allow_theorems {
-            Some(allowed) if !allowed.iter().any(|p| pattern_matches(p, name)) => Some(format!(
-                "the theorem `{name}` is not available in {}",
-                self.source_label()
-            )),
-            _ => None,
-        }
+        self.theorem_allow_lists()
+            .any(|list| !list.iter().any(|p| pattern_matches(p, name)))
+            .then(|| {
+                format!(
+                    "the theorem `{name}` is not available in {}",
+                    self.source_label()
+                )
+            })
     }
 
     /// True when the policy restricts which theorems may be cited.
     pub fn restricts_theorems(&self) -> bool {
-        self.allow_theorems.is_some() || !self.deny_theorems.is_empty()
+        self.theorem_allow_lists().next().is_some() || !self.deny_theorems.is_empty()
     }
 
     /// Tactic names in the policy that the checker does not know, which

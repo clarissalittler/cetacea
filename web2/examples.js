@@ -3,16 +3,14 @@
 export const EXAMPLES = [
   {
     name: "Getting started: conjunction",
-    source: `-- Cetacea checks proofs as you type.
--- Put the cursor on a proof line to see the goal at that point.
-
+    source: `-- Worked example
 theorem and_comm (P Q : Prop) : P /\\ Q -> Q /\\ P := by
   intro h
   split
   exact h.right
   exact h.left
 
--- Try finishing this one. Press "Suggest a tactic" when stuck.
+-- Your turn. Replace sorry with a proof.
 theorem and_intro (P Q : Prop) : P -> Q -> P /\\ Q := by
   intro hp
   intro hq

@@ -4,15 +4,113 @@
 //! submission that changes a statement, drops a theorem, or imports
 //! something the assignment does not allow.
 
+use hol_elab::TheoremInfo;
+use hol_kernel::{Name, Term, TermView, Type};
 use serde::{Deserialize, Serialize};
 
-use crate::{CheckResult, DeclStatus, Policy};
+use crate::{CheckResult, Decl, DeclStatus, Policy};
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct ManifestTheorem {
     pub name: String,
     /// The statement as the checker prints it.
     pub statement: String,
+    /// Older manifests only carry the printed statement.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub signature: Option<Vec<Symbol>>,
+}
+
+impl ManifestTheorem {
+    fn matches(&self, result: &CheckResult, decl: &Decl) -> bool {
+        match &self.signature {
+            Some(expected) => *expected == theorem_signature(result, &decl.name),
+            None => self.statement == decl.statement,
+        }
+    }
+}
+
+/// A flat prefix encoding keeps even deeply nested terms within JSON
+/// recursion limits. Parameter positions and bound indices ignore spelling.
+/// Hypotheses are already premises of the elaborated statement.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum Symbol {
+    TypeParams(usize),
+    Param,
+    TypeVar(usize),
+    NamedTypeVar(String),
+    Con(String, usize),
+    App,
+    Lam,
+    Bound(u32),
+    Var(usize),
+    Free(String),
+    Const(String),
+}
+
+fn signature(info: &TheoremInfo) -> Vec<Symbol> {
+    fn ty(out: &mut Vec<Symbol>, types: &[Name], t: &Type) {
+        match t {
+            Type::Var(name) => out.push(
+                types
+                    .iter()
+                    .position(|n| n == name)
+                    .map_or_else(|| Symbol::NamedTypeVar(name.to_string()), Symbol::TypeVar),
+            ),
+            Type::Con(name, args) => {
+                out.push(Symbol::Con(name.to_string(), args.len()));
+                for arg in args {
+                    ty(out, types, arg);
+                }
+            }
+        }
+    }
+    fn term(out: &mut Vec<Symbol>, types: &[Name], vars: &[(Name, Type)], t: &Term) {
+        match t.view() {
+            TermView::App(f, x) => {
+                out.push(Symbol::App);
+                term(out, types, vars, f);
+                term(out, types, vars, x);
+            }
+            TermView::Lam(_, domain, body) => {
+                out.push(Symbol::Lam);
+                ty(out, types, domain);
+                term(out, types, vars, body);
+            }
+            TermView::Bound(i, _) => out.push(Symbol::Bound(i)),
+            TermView::Free(name, t) => {
+                if let Some(i) = vars.iter().position(|(n, v)| n == name && v == t) {
+                    out.push(Symbol::Var(i));
+                } else {
+                    out.push(Symbol::Free(name.to_string()));
+                    ty(out, types, t);
+                }
+            }
+            TermView::Const(name, t) => {
+                out.push(Symbol::Const(name.to_string()));
+                ty(out, types, t);
+            }
+        }
+    }
+
+    let types = info.type_params();
+    let vars = info.term_params();
+    let mut out = vec![Symbol::TypeParams(types.len())];
+    for (_, t) in &vars {
+        out.push(Symbol::Param);
+        ty(&mut out, &types, t);
+    }
+    term(&mut out, &types, &vars, &info.statement);
+    out
+}
+
+fn theorem_signature(result: &CheckResult, name: &str) -> Vec<Symbol> {
+    signature(
+        result
+            .env
+            .theorem_exact(&Name::new(name))
+            .expect("checked theorem is in the environment"),
+    )
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
@@ -24,11 +122,9 @@ pub struct Manifest {
     pub tier: Option<String>,
     #[serde(default)]
     pub policy: Policy,
-    /// Import paths allowed in the submission, compared by suffix so
-    /// `std/prelude.ctea` matches `../../std/prelude.ctea`. Empty means
-    /// imports are not restricted.
-    #[serde(default)]
-    pub allowed_imports: Vec<String>,
+    /// Omitted means unrestricted. An explicit empty list forbids imports.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub allowed_imports: Option<Vec<String>>,
     #[serde(default)]
     pub theorems: Vec<ManifestTheorem>,
 }
@@ -71,16 +167,7 @@ pub fn manifest_with_policy(
             deny_axioms: true,
             ..policy
         },
-        allowed_imports: result
-            .root_imports
-            .iter()
-            .map(|p| {
-                p.rsplit("std/")
-                    .next()
-                    .map(|s| format!("std/{s}"))
-                    .unwrap_or_else(|| p.clone())
-            })
-            .collect(),
+        allowed_imports: Some(result.root_imports.clone()),
         theorems: result
             .decls
             .iter()
@@ -88,6 +175,7 @@ pub fn manifest_with_policy(
             .map(|d| ManifestTheorem {
                 name: d.name.clone(),
                 statement: d.statement.clone(),
+                signature: Some(theorem_signature(result, &d.name)),
             })
             .collect(),
     }
@@ -96,13 +184,9 @@ pub fn manifest_with_policy(
 /// Checks a submission's result against a manifest.
 pub fn check_manifest(result: &CheckResult, manifest: &Manifest) -> AssignmentReport {
     let mut violations = Vec::new();
-    if !manifest.allowed_imports.is_empty() {
+    if let Some(allowed) = &manifest.allowed_imports {
         for import in &result.root_imports {
-            let allowed = manifest
-                .allowed_imports
-                .iter()
-                .any(|a| import.ends_with(a.as_str()) || a.ends_with(import.as_str()));
-            if !allowed {
+            if !allowed.iter().any(|a| crate::normalize_path(a) == *import) {
                 violations.push(format!(
                     "the import `{import}` is not allowed in this assignment"
                 ));
@@ -110,30 +194,34 @@ pub fn check_manifest(result: &CheckResult, manifest: &Manifest) -> AssignmentRe
         }
     }
     let mut theorems = Vec::new();
-    let mut complete = true;
+    let mut complete = result.ok();
     for expected in &manifest.theorems {
         let found = result
             .decls
             .iter()
-            .find(|d| !d.is_imported && d.name == expected.name);
+            .find(|d| !d.is_imported && d.kind == "theorem" && d.name == expected.name);
         let status = match found {
             None => {
                 violations.push(format!("the theorem `{}` is missing", expected.name));
-                complete = false;
                 "missing".to_string()
             }
-            Some(decl) if decl.statement != expected.statement => {
+            Some(decl) if !expected.matches(result, decl) => {
+                let detail = if decl.statement == expected.statement {
+                    "the parameters or types differ".to_string()
+                } else {
+                    format!(
+                        "expected `{}`, found `{}`",
+                        expected.statement, decl.statement
+                    )
+                };
                 violations.push(format!(
-                    "the statement of `{}` was changed: expected `{}`, found `{}`",
-                    expected.name, expected.statement, decl.statement
+                    "the statement of `{}` was changed: {detail}",
+                    expected.name
                 ));
-                complete = false;
                 "changed".to_string()
             }
             Some(decl) => {
-                if decl.status != DeclStatus::Accepted {
-                    complete = false;
-                }
+                complete &= decl.status == DeclStatus::Accepted;
                 match decl.status {
                     DeclStatus::Accepted => "accepted",
                     DeclStatus::Incomplete => "incomplete",
@@ -148,9 +236,6 @@ pub fn check_manifest(result: &CheckResult, manifest: &Manifest) -> AssignmentRe
             expected: expected.statement.clone(),
             status,
         });
-    }
-    if !result.violations.is_empty() {
-        complete = false;
     }
     let complete = complete && violations.is_empty();
     AssignmentReport {

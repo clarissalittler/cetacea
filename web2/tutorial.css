@@ -384,11 +384,9 @@ th {
   color: var(--ink);
 }
 
-.goal .target {
-  margin-top: 0.2rem;
-  padding-top: 0.2rem;
-  border-top: 1px dashed var(--line);
-}
+.goal { display: flex; flex-direction: column; }
+.goal .target { order: -1; }
+.goal .hyp::before { content: "Given  "; }
 
 .goal.done {
   border-left-color: var(--ok);
@@ -451,26 +449,16 @@ th {
   border-bottom: 1px solid var(--line);
 }
 
-.screen-top span,
-.screen-side span {
-  padding: 0.15rem 0.5rem;
-  border: 1px solid var(--line);
-  border-radius: 0.3rem;
-  background: var(--code-bg);
-}
-
-.screen-top .go {
-  background: var(--accent);
-  border-color: var(--accent);
-  color: var(--accent-ink);
-}
+.screen-top span { padding: .15rem .3rem; }
+.screen-top span:first-child { margin-right: auto; }
+.screen-top.bottom { border-top: 1px solid var(--line); border-bottom: none; }
 
 .screen-editor {
   padding: 0.8rem;
   border-right: 1px solid var(--line);
   font-family: var(--mono);
-  white-space: pre;
-  overflow: hidden;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
   color: var(--muted);
 }
 
@@ -481,9 +469,10 @@ th {
   padding: 0.7rem;
 }
 
-.screen-side .status {
-  border-color: var(--ok);
-  color: var(--ok);
+.screen-side { background: var(--code-bg); }
+@media (max-width: 620px) {
+  .screen { grid-template-columns: minmax(0, 1fr); }
+  .screen-editor { border-right: none; }
 }
 
 footer {

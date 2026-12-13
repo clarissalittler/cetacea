@@ -334,6 +334,11 @@ impl Env {
         self.resolve(&self.theorems, name).map(|(_, t)| t)
     }
 
+    /// Look up an already qualified declaration without namespace resolution.
+    pub fn theorem_exact(&self, name: &Name) -> Option<&TheoremInfo> {
+        self.theorems.get(name)
+    }
+
     pub fn has_theorem_exact(&self, name: &Name) -> bool {
         self.theorems.contains_key(name)
     }

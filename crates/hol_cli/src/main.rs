@@ -67,12 +67,14 @@ fn describe_policy(policy: &Policy) -> Vec<String> {
             policy.deny_tactics.join(", ")
         )),
     }
-    match &policy.allow_theorems {
-        Some(allowed) if allowed.is_empty() => {
-            lines.push("library theorems: none (only theorems proved in the file)".to_string())
-        }
-        Some(allowed) => lines.push(format!("library theorems: only {}", allowed.join(", "))),
-        None => lines.push("library theorems: all".to_string()),
+    let lists: Vec<_> = policy.theorem_allow_lists().collect();
+    if lists.is_empty() {
+        lines.push("library theorems: all".to_string());
+    } else if lists.iter().any(|list| list.is_empty()) {
+        lines.push("library theorems: none (only theorems proved in the file)".to_string());
+    } else {
+        let groups: Vec<_> = lists.iter().map(|list| list.join(", ")).collect();
+        lines.push(format!("library theorems: only {}", groups.join(" AND ")));
     }
     if !policy.deny_theorems.is_empty() {
         lines.push(format!(
@@ -339,11 +341,9 @@ fn run() -> ExitCode {
         };
     }
     let report = manifest.as_ref().map(|m| check_manifest(&result, m));
+    let verdict = result.report_with_assignment(report.as_ref());
     if json {
-        let mut value = serde_json::to_value(result.report()).unwrap();
-        if let Some(report) = &report {
-            value["assignment"] = serde_json::to_value(report).unwrap();
-        }
+        let mut value = serde_json::to_value(&verdict).unwrap();
         if derivation {
             let mut all = serde_json::Map::new();
             for (name, steps) in derivation_rows(&result) {
@@ -369,7 +369,7 @@ fn run() -> ExitCode {
             println!("{}", decl.render());
             printed = true;
         }
-        if !printed && !result.has_errors() {
+        if !printed && verdict.ok {
             println!("accepted file");
         }
         for diag in &result.diagnostics {
@@ -430,7 +430,7 @@ fn run() -> ExitCode {
             println!(
                 "assignment {}: {}",
                 report.title,
-                if report.complete && report.violations.is_empty() {
+                if report.complete {
                     "complete"
                 } else {
                     "not complete"
@@ -438,11 +438,7 @@ fn run() -> ExitCode {
             );
         }
     }
-    let assignment_ok = report
-        .as_ref()
-        .map(|r| r.violations.is_empty())
-        .unwrap_or(true);
-    if result.ok() && assignment_ok {
+    if verdict.ok {
         ExitCode::SUCCESS
     } else {
         ExitCode::from(1)

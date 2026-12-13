@@ -40,8 +40,8 @@ struct RequestOptions {
 }
 
 impl RequestOptions {
-    fn parse(text: &str) -> RequestOptions {
-        serde_json::from_str(text).unwrap_or_default()
+    fn parse(text: &str) -> Result<RequestOptions, String> {
+        serde_json::from_str(text).map_err(|error| format!("invalid checker options: {error}"))
     }
 
     fn options(&self) -> Result<Options, String> {
@@ -103,7 +103,10 @@ thread_local! {
 
 /// Runs the analysis on a source with JSON options; returns JSON.
 pub fn analyze_json(source: &str, options: &str) -> String {
-    let opts = RequestOptions::parse(options);
+    let opts = match RequestOptions::parse(options) {
+        Ok(opts) => opts,
+        Err(problem) => return serde_json::json!({ "error": problem }).to_string(),
+    };
     let options = match opts.options() {
         Ok(options) => options,
         Err(problem) => return serde_json::json!({ "error": problem }).to_string(),
@@ -122,7 +125,9 @@ pub fn analyze_json(source: &str, options: &str) -> String {
 
 /// Tactic hints at a line; returns JSON.
 pub fn hints_json(source: &str, options: &str, line: u32) -> String {
-    let opts = RequestOptions::parse(options);
+    let Ok(opts) = RequestOptions::parse(options) else {
+        return "[]".to_owned();
+    };
     let Ok(options) = opts.options() else {
         return "[]".to_owned();
     };

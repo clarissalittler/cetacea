@@ -319,3 +319,27 @@ fn a_cached_library_does_not_share_root_paths_or_policies() {
     assert_eq!(json["policy"]["deny_tactics"][0], "exact");
     assert!(!check(&fs, Options::default(), "other/hw.ctea", source).ok());
 }
+
+#[test]
+fn import_summaries_count_only_errors() {
+    let mut fs = VirtualFs::default();
+    let warning = "theorem id (P : Prop) : P -> P := by\n  intro h\n  simp\n  exact h\n";
+    fs.add("lib.ctea", warning);
+    let run = |fs: &VirtualFs| check(fs, Options::default(), "hw.ctea", "import lib.ctea\n");
+    let result = run(&fs);
+    assert!(result.ok(), "{:?}", result.diagnostics);
+    assert_eq!(result.diagnostics.len(), 1);
+    assert_eq!(result.diagnostics[0].severity, Severity::Warning);
+    fs.add(
+        "lib.ctea",
+        &format!("{warning}theorem bad : Unknown := by\n  sorry\n"),
+    );
+    let result = run(&fs);
+    assert!(result.has_errors());
+    assert!(result
+        .diagnostics
+        .last()
+        .unwrap()
+        .message
+        .ends_with("has 1 error"));
+}

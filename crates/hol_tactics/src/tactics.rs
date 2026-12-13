@@ -6,6 +6,7 @@
 //! subgoals they create and insist that each block closes exactly its
 //! own goal.
 
+use std::cell::OnceCell;
 use std::collections::{BTreeSet, VecDeque};
 
 use hol_elab::{print_term, Diagnostic, Env, Scope, TheoremHeader};
@@ -32,6 +33,8 @@ pub type Result<T> = std::result::Result<T, Diagnostic>;
 #[derive(Clone, Debug)]
 pub struct StepRecord {
     pub span: Span,
+    /// The editor can replace this tactic with a proof of its incoming goal.
+    pub placeholder: bool,
     pub before: Vec<Goal>,
     pub after: Vec<Goal>,
 }
@@ -57,6 +60,7 @@ pub struct Failure {
 struct Runner<'a> {
     env: &'a Env,
     base_scope: Scope,
+    computation: OnceCell<(Subst, Rules)>,
     steps: Vec<StepRecord>,
     notes: Vec<Diagnostic>,
     failing_goal: Option<Goal>,
@@ -80,6 +84,7 @@ pub fn prove(
     tactics: &[Tactic],
 ) -> std::result::Result<Outcome, Box<Failure>> {
     let mut runner = Runner {
+        computation: OnceCell::new(),
         env,
         base_scope: header.scope.clone(),
         steps: Vec::new(),
@@ -191,7 +196,16 @@ impl<'a> Runner<'a> {
     }
 
     fn run_block(&mut self, state: &mut ProofState, tactics: &[Tactic]) -> Result<()> {
+        // A nested block may never start work on a sibling, even if an
+        // extra tactic would leave the number of open goals unchanged.
+        let siblings = state.open_count().saturating_sub(1);
         for tactic in tactics {
+            if state.open_count() == siblings && siblings > 0 {
+                return Err(Diagnostic::new(
+                    tactic.span,
+                    "this block closed its goal and then kept going; move the extra tactics after the block".to_string(),
+                ));
+            }
             let before = state.goals().to_vec();
             let Some(goal) = state.current().cloned() else {
                 return Err(Diagnostic::new(
@@ -230,6 +244,7 @@ impl<'a> Runner<'a> {
                 };
                 self.steps.push(StepRecord {
                     span: tactic.span,
+                    placeholder: false,
                     before: before.clone(),
                     after: before,
                 });
@@ -240,6 +255,7 @@ impl<'a> Runner<'a> {
             }
             self.steps.push(StepRecord {
                 span: tactic.span,
+                placeholder: matches!(tactic.kind, TacticKind::Sorry),
                 before,
                 after: state.goals().to_vec(),
             });
@@ -272,27 +288,39 @@ impl<'a> Runner<'a> {
                 &goal,
             ));
         }
-        if state.open_count() < expected_after {
-            return Err(Diagnostic::new(
-                span,
-                format!("{what} closed its goal and then kept going; move the extra tactics after the block"),
-            ));
-        }
         Ok(())
+    }
+
+    /// The environment is fixed throughout one proof. Keep the rules
+    /// with their starting substitution so each tactic allocates fresh
+    /// metavariables after the ones already used by the rules. A proof
+    /// consisting of just `sorry` needs neither.
+    fn computation(&self) -> &(Subst, Rules) {
+        self.computation.get_or_init(|| {
+            let mut initial = Subst::new();
+            let rules = Rules::definitional(self.env, &mut initial);
+            (initial, rules)
+        })
     }
 
     fn ctx<'g>(&self, goal: &'g Goal) -> ProofCtx<'g>
     where
         'a: 'g,
     {
-        ProofCtx::new(self.env, &self.base_scope, goal, Subst::new())
+        let (initial, rules) = self.computation();
+        ProofCtx::with_rules(
+            self.env,
+            &self.base_scope,
+            goal,
+            initial.clone(),
+            rules.clone(),
+        )
     }
 
     /// `|- target = unfolded`, unfolding definitions at the head.
     fn whnf(&self, goal: &Goal) -> Result<(Thm, Term)> {
-        let mut subst = Subst::new();
-        let rules = Rules::definitional(self.env, &mut subst);
-        let conv = head_unfold(&subst, &rules, &goal.target).map_err(kernel(Span::default()))?;
+        let (initial, rules) = self.computation();
+        let conv = head_unfold(initial, rules, &goal.target).map_err(kernel(Span::default()))?;
         let unfolded = rhs(&conv);
         Ok((conv, unfolded))
     }
@@ -716,8 +744,9 @@ impl<'a> Runner<'a> {
 
     /// Evaluates a goal with no unknowns. See [`crate::decide`].
     fn decide(&mut self, state: &mut ProofState, goal: &Goal, span: Span) -> Result<()> {
-        let mut subst = Subst::new();
-        let rules = crate::decide::decision_rules(self.env, &mut subst);
+        let (initial, plain) = self.computation();
+        let (mut subst, mut rules) = (initial.clone(), plain.clone());
+        crate::decide::extend_rules(self.env, &mut subst, &mut rules);
         let (conv, _) = normalize(&subst, &rules, &goal.target).map_err(kernel(span))?;
         let evaluated = rhs(&conv);
         if evaluated.is_true() {
@@ -743,10 +772,9 @@ impl<'a> Runner<'a> {
                 diag = diag.note(format!("it fails when {}", choices.join(", ")));
             }
             if let Some((a, b)) = found.part.dest_eq() {
-                let plain = Rules::definitional(self.env, &mut subst);
                 let (na, nb) = (
-                    crate::conv::normal_form(&subst, &plain, a),
-                    crate::conv::normal_form(&subst, &plain, b),
+                    crate::conv::normal_form(initial, plain, a),
+                    crate::conv::normal_form(initial, plain, b),
                 );
                 if (&na, &nb) != (a, b) {
                     diag = diag.note(format!(
@@ -879,9 +907,8 @@ impl<'a> Runner<'a> {
         arms: &[(String, Vec<Ident>)],
         span: Span,
     ) -> Result<(Vec<Goal>, Justification)> {
-        let mut subst = Subst::new();
-        let rules = Rules::definitional(self.env, &mut subst);
-        let conv = head_unfold(&subst, &rules, thm.concl()).map_err(kernel(span))?;
+        let (initial, rules) = self.computation();
+        let conv = head_unfold(initial, rules, thm.concl()).map_err(kernel(span))?;
         let concl = rhs(&conv);
         let thm = eq_mp(&conv, &thm).map_err(kernel(span))?;
         let arm_names: Vec<&str> = arms.iter().map(|(n, _)| n.as_str()).collect();
@@ -2059,7 +2086,14 @@ impl<'a> Runner<'a> {
         let mut ctx = self.ctx(goal);
         let mut current = ctx.elab_term(start, None)?;
         current = ctx.subst.apply(&current);
-        let mut chain: Option<Thm> = None;
+        if steps.is_empty() {
+            return Err(Diagnostic::new(
+                span,
+                "`calc` needs at least one step".to_string(),
+            ));
+        }
+        let first = current.clone();
+        let mut subgoals = Vec::new();
         for step in steps {
             if !matches!(step.op, hol_syntax::BinOp::Eq | hol_syntax::BinOp::Iff) {
                 return Err(Diagnostic::new(
@@ -2071,58 +2105,54 @@ impl<'a> Runner<'a> {
             let rhs = ctx.elab_term(&step.rhs, Some(&ty))?;
             let rhs = ctx.subst.apply(&rhs);
             let claim = Term::eq(&current, &rhs).map_err(kernel(step.span))?;
-            let proof = match &step.proof {
-                hol_syntax::CalcProof::Expr(expr) => {
-                    let thm = ctx.elab_proof(expr)?;
-                    let thm = ctx.coerce(thm, &claim, expr.span())?;
-                    ctx.finalize(&thm, expr.span(), "the step")?
-                }
-                hol_syntax::CalcProof::Block(body) => {
-                    let sub = Goal {
-                        vars: goal.vars.clone(),
-                        hyps: goal.hyps.clone(),
-                        target: claim.clone(),
-                    };
-                    let mut sub_state = ProofState::new(sub);
-                    self.run_block_closing(&mut sub_state, body, "the calc step", step.span)?;
-                    sub_state.finish().map_err(|e| {
-                        Diagnostic::new(
-                            step.span,
-                            format!("the kernel rejected the calc step: {e}"),
-                        )
-                    })?
-                }
-            };
-            chain = Some(match chain {
-                None => proof,
-                Some(previous) => trans(&previous, &proof).map_err(kernel(step.span))?,
+            subgoals.push(Goal {
+                target: claim,
+                ..goal.clone()
             });
             current = rhs;
         }
-        let Some(chain) = chain else {
-            return Err(Diagnostic::new(
-                span,
-                "`calc` needs at least one step".to_string(),
-            ));
-        };
-        let thm = ctx.coerce(chain, &goal.target, span).map_err(|d| {
-            Diagnostic::new(
-                span,
-                format!(
-                    "the calc chain proves `{}`, but the goal is `{}`",
-                    d.message
-                        .split("proof has type ")
-                        .nth(1)
-                        .unwrap_or("")
-                        .split(", but")
-                        .next()
-                        .unwrap_or(""),
-                    self.show(&goal.target)
-                ),
-            )
-        })?;
-        let thm = ctx.finalize(&thm, span, "the calc chain")?;
-        state.close(vec![], Box::new(move |_| Ok(thm.clone())));
+        let conclusion = Term::eq(&first, &current).map_err(kernel(span))?;
+        let conversion = ctx
+            .conversion(&conclusion, &goal.target, span)
+            .map_err(|_| {
+                Diagnostic::new(
+                    span,
+                    format!(
+                        "the calc chain proves `{}`, but the goal is `{}`",
+                        self.show(&conclusion),
+                        self.show(&goal.target)
+                    ),
+                )
+            })?;
+        for sub in &mut subgoals {
+            sub.target = ctx.subst.apply(&sub.target);
+        }
+
+        // Each link is an ordinary child proof. The parent contributes
+        // only transitivity and (when needed) the final conversion.
+        state.close(
+            subgoals,
+            Box::new(move |proofs| {
+                let chain = proofs[1..]
+                    .iter()
+                    .try_fold(proofs[0].clone(), |prev, thm| trans(&prev, thm))?;
+                match &conversion {
+                    Some(eq) => eq_mp(eq, &chain),
+                    None => Ok(chain),
+                }
+            }),
+        );
+        for step in steps {
+            match &step.proof {
+                hol_syntax::CalcProof::Expr(expr) => {
+                    let sub = state.current().expect("one subgoal per calc step").clone();
+                    self.exact(state, &sub, expr, expr.span())?;
+                }
+                hol_syntax::CalcProof::Block(body) => {
+                    self.run_block_closing(state, body, "the calc step", step.span)?;
+                }
+            }
+        }
         Ok(())
     }
 }

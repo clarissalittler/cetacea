@@ -53,8 +53,24 @@ await run("section ch06 allows simp and set library", "import std/prelude.ctea\n
 await run("counting library: pigeonhole is citable", "logic hol\nimport std/prelude.ctea\n\ntheorem t (A : Type) (S : Set A) (n m : Nat) : HasCard(S, n) -> HasCard(S, m) -> n = m := by\n  intro hn\n  intro hm\n  exact card_unique hn hm\n", { path: "web/main.ctea" }, (r) => (r.ok === true && r.library.some((e) => e.name === "pigeonhole")) || firstErr(r));
 await run("decide evaluates and names the false part", "logic hol\ndata Color\n| red\n| green\n| blue\n\ntheorem yes : forall c : Color, c = red \\/ c = green \\/ c = blue := by\n  decide\n\ntheorem no : forall c : Color, c = red \\/ c = green := by\n  decide\n", {}, (r) => { const d = r.diagnostics.find((x) => x.severity === "error"); return (r.declarations.find((x) => x.name === "yes")?.status === "accepted" && d?.line === 11 && (d.notes || []).includes("it fails when c = blue")) || JSON.stringify(r.diagnostics).slice(0, 300); });
 await run("graph library imports on request", "logic hol\nimport std/prelude.ctea\nimport std/graph.ctea\n\ndata V\n| p\n| q\n\ndef E (x y : V) : Prop := x = p /\\ y = q\n\ntheorem t : Reachable(E, p, q) := by\n  unfold Reachable\n  exists cons(q, nil)\n  decide\n\ntheorem u : Undirected(E) := by\n  unfold Undirected\n  decide\n", { path: "web/main.ctea" }, (r) => { const d = r.diagnostics.find((x) => x.severity === "error"); return (r.declarations.find((x) => x.name === "t")?.status === "accepted" && d?.line === 18 && (d.notes || []).includes("it fails when x = p, y = q")) || JSON.stringify(r.diagnostics).slice(0, 300); });
+const assignment = { theorems: [{ name: "required", statement: "True" }] };
+const required = "theorem required : True := by\n  trivial\n";
+await run("assignment accepts a complete proof", required, { assignment }, (r) => r.ok && r.assignment.complete);
+await run("a missing theorem fails the whole assignment", "", { assignment }, (r) =>
+  r.ok === false && r.assignment.complete === false && r.assignment.theorems[0].status === "missing");
+await run("a declaration error prevents completion", required + "theorem bad : Missing := by\n  sorry\n", { assignment }, (r) =>
+  r.ok === false && r.assignment.complete === false && r.assignment.theorems[0].status === "accepted");
+await run("malformed manifest is reported", required, { assignment: { allowed_imports: 42 } }, (r) =>
+  r.error?.includes("invalid checker options"));
 await run("unknown section is an error object", hw, { course, section: "nope" }, (r) => (r.error || "").includes("there is no section `nope`") || JSON.stringify(r).slice(0, 200));
 await run("hints respect the section", "theorem t (A B : Prop) : A /\\ B -> B /\\ A := by\n  intro h\n  sorry\n", { path: "web/main.ctea", course, section: "ch01" }, (r) => (Array.isArray(r) && !r.some((h) => h.tactic.startsWith("cases"))) || JSON.stringify(r).slice(0, 300), "c2_hints", [2]);
+const unfinished = "theorem prove_pair (P Q : Prop) (hp : P) (hq : Q) : P /\\ Q := by\n  sorry\n";
+await run("the cursor sees the goal left by sorry", unfinished, {}, (r) => {
+  const step = r.theorems[0].steps[0];
+  return step.placeholder[0].target === "P /\\ Q" && step.after.length === 0;
+});
+await run("split replaces a placeholder with two branches", unfinished, {}, (r) =>
+  r.some(h => h.replace && h.insertion === "  split\n  sorry\n  sorry"), "c2_hints", [2]);
 await run("kernel rules shown per step", "theorem t (P Q : Prop) : P -> Q -> P /\\ Q := by\n  intro hp hq\n  split\n  exact hp\n  exact hq\n", {}, (r) => { const s = r.theorems[0].steps; return (s[0].rules.join() === "imp_intro ×2" && s[1].rules.join() === "and_intro") || JSON.stringify(s.map((x) => x.rules)); });
 await run("did you mean", "theorem t (P : Prop) : P -> P := by\n  intro h\n  exatc h\n", {}, (r) => firstErr(r).includes("did you mean `exact`?") || firstErr(r));
 await run("20000 nested parens refused", "theorem d : " + "(".repeat(20000) + "True" + ")".repeat(20000) + " := by\n  trivial\n", {}, (r) => firstErr(r).includes("nested too deeply") || firstErr(r));

@@ -20,9 +20,13 @@ use crate::unify::{is_meta_name, Subst};
 /// The rules `decide` evaluates with.
 pub fn decision_rules(env: &Env, subst: &mut Subst) -> Rules {
     let mut rules = Rules::definitional(env, subst);
+    extend_rules(env, subst, &mut rules);
+    rules
+}
+
+pub(crate) fn extend_rules(env: &Env, subst: &mut Subst, rules: &mut Rules) {
     rules.with_decision_rules(subst);
     rules.with_enumeration_rules(env, subst);
-    rules
 }
 
 /// The values of `ty` when it is an enumeration type.

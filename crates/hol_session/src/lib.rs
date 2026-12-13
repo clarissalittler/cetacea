@@ -96,6 +96,7 @@ struct CheckedImports {
     prefix: Vec<Command>,
     env: Env,
     loaded: BTreeSet<String>,
+    root_imports: Vec<String>,
     decls: Vec<Decl>,
 }
 
@@ -268,6 +269,8 @@ pub struct JsonReport<'a> {
     pub policy: &'a Policy,
     pub violations: &'a [String],
     pub ok: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub assignment: Option<&'a AssignmentReport>,
 }
 
 /// A goal rendered for display.
@@ -280,7 +283,7 @@ pub struct GoalView {
 
 pub struct CheckResult {
     pub policy: Policy,
-    /// Import paths written in the root file, in order.
+    /// Normalized direct imports in source order, with mapped library paths under std/.
     pub root_imports: Vec<String>,
     pub decls: Vec<Decl>,
     pub diagnostics: Vec<Diag>,
@@ -312,13 +315,25 @@ impl CheckResult {
         serde_json::to_string(&self.report()).expect("serializable")
     }
 
+    pub fn ok_with_assignment(&self, assignment: Option<&AssignmentReport>) -> bool {
+        assignment.map_or_else(|| self.ok(), |a| a.complete)
+    }
+
     pub fn report(&self) -> JsonReport<'_> {
+        self.report_with_assignment(None)
+    }
+
+    pub fn report_with_assignment<'a>(
+        &'a self,
+        assignment: Option<&'a AssignmentReport>,
+    ) -> JsonReport<'a> {
         JsonReport {
             declarations: &self.decls,
             diagnostics: &self.diagnostics,
             policy: &self.policy,
             violations: &self.violations,
-            ok: self.ok(),
+            ok: self.ok_with_assignment(assignment),
+            assignment,
         }
     }
 
@@ -342,9 +357,9 @@ impl CheckResult {
     }
 
     /// The goals after the last tactic at or before `line` inside the
-    /// theorem containing that line.
+    /// theorem containing that line. On a placeholder show what remains to prove.
     pub fn goals_at(&self, line: u32) -> Option<(String, Vec<GoalView>)> {
-        let (name, goals, _) = self.cursor(line)?;
+        let (name, goals, _, _) = self.cursor(line)?;
         Some((
             name.to_owned(),
             goals.iter().map(|g| self.render_goal(g)).collect(),
@@ -354,19 +369,34 @@ impl CheckResult {
     /// Borrow the goals and insertion indentation directly from the execution
     /// trace. A block's record follows its children, so only use its after-state
     /// once the cursor reaches the end of the block.
-    fn cursor(&self, line: u32) -> Option<(&str, &[Goal], usize)> {
+    fn cursor(&self, line: u32) -> Option<(&str, &[Goal], usize, bool)> {
         let (name, (_, steps)) = self
             .steps
             .iter()
             .find(|(_, (span, _))| (span.line..=span.end_line).contains(&line))?;
+        // A placeholder can also be the last line of a nested block.
+        // Prefer its own incoming goal over the enclosing step's result.
+        if let Some(step) = steps.iter().find(|s| s.placeholder && s.span.line == line) {
+            return Some((
+                name,
+                &step.before,
+                step.span.col.saturating_sub(1) as usize,
+                true,
+            ));
+        }
         if let Some(step) = steps.iter().rfind(|step| step.span.end_line <= line) {
-            return Some((name, &step.after, step.span.col.saturating_sub(1) as usize));
+            return Some((
+                name,
+                &step.after,
+                step.span.col.saturating_sub(1) as usize,
+                false,
+            ));
         }
         let initial = steps
             .iter()
             .min_by_key(|s| s.span.line)
             .map_or(&[][..], |step| step.before.as_slice());
-        Some((name, initial, 2))
+        Some((name, initial, 2, false))
     }
 }
 
@@ -411,6 +441,7 @@ pub struct Session<'f> {
     opts: Options,
     env: Env,
     loaded: BTreeSet<String>,
+    root_imports: Vec<String>,
     decls: Vec<Decl>,
     diagnostics: Vec<Diag>,
     steps: BTreeMap<String, (Span, Vec<StepRecord>)>,
@@ -440,6 +471,7 @@ impl<'f> Session<'f> {
             opts,
             env,
             loaded: BTreeSet::new(),
+            root_imports: Vec::new(),
             decls: Vec::new(),
             diagnostics: Vec::new(),
             steps: BTreeMap::new(),
@@ -452,33 +484,11 @@ impl<'f> Session<'f> {
     /// Checks a root source. `path` is used for diagnostics and import
     /// resolution.
     pub fn check(mut self, path: Option<&str>, source: &str) -> CheckResult {
-        if let Some(path) = path {
-            self.loaded.insert(normalize_path(path));
-        }
-        let parsed = parse_file(source);
-        for error in &parsed.errors {
-            self.diagnostics.push(Diag::from_diagnostic(
-                Severity::Error,
-                path,
-                Diagnostic::new(error.span, error.message.clone()),
-            ));
-        }
-        let commands = &parsed.file.commands;
-        let start = self.check_imports(path, commands);
-        self.check_commands(path, &commands[start..], false);
+        self.check_source(path, source);
         let violations = self.policy_violations();
-        let root_imports = parsed
-            .file
-            .commands
-            .iter()
-            .filter_map(|c| match c {
-                Command::Import { path, .. } => Some(path.clone()),
-                _ => None,
-            })
-            .collect();
         CheckResult {
             policy: self.opts.policy,
-            root_imports,
+            root_imports: self.root_imports,
             decls: self.decls,
             diagnostics: self.diagnostics,
             violations,
@@ -492,6 +502,14 @@ impl<'f> Session<'f> {
             derivations: self.derivations,
             root_path: path.map(str::to_string),
         }
+    }
+
+    fn check_root(&mut self, path: Option<&str>, commands: &[Command]) {
+        if let Some(path) = path {
+            self.loaded.insert(normalize_path(path));
+        }
+        let start = self.check_imports(path, commands);
+        self.check_commands(path, &commands[start..]);
     }
 
     /// Check a leading block of imports and logic directives in source order.
@@ -526,11 +544,12 @@ impl<'f> Session<'f> {
         }) {
             self.env = hit.env.clone();
             self.loaded = hit.loaded.clone();
+            self.root_imports = hit.root_imports.clone();
             self.decls = hit.decls.clone();
             return count;
         }
         let before = self.diagnostics.len();
-        self.check_commands(path, prefix, false);
+        self.check_commands(path, prefix);
         if self.diagnostics.len() == before {
             library.cache.replace(Some(CheckedImports {
                 path: path.map(str::to_owned),
@@ -539,6 +558,7 @@ impl<'f> Session<'f> {
                 prefix: prefix.to_vec(),
                 env: self.env.clone(),
                 loaded: self.loaded.clone(),
+                root_imports: self.root_imports.clone(),
                 decls: self.decls.clone(),
             }));
         }
@@ -698,26 +718,28 @@ impl<'f> Session<'f> {
         refused_lines
     }
 
-    fn resolve_import(&self, from: Option<&str>, import: &str) -> Option<(String, String)> {
-        let mut candidates = Vec::new();
-        if let Some(from) = from {
-            candidates.push(normalize_path(&format!("{}/{import}", directory_of(from))));
-        }
-        candidates.push(normalize_path(import));
+    // Return the logical import name alongside the file we actually read.
+    // Only a successful standard-library mapping gets a portable std/ name.
+    fn resolve_import(&self, from: Option<&str>, import: &str) -> Option<(String, String, String)> {
+        let raw = normalize_path(import);
+        let relative = from.map(|from| normalize_path(&format!("{}/{import}", directory_of(from))));
+        let candidates = relative.iter().chain(std::iter::once(&raw));
         if let Some(std_dir) = &self.opts.std_dir {
-            let mapped: Vec<String> = candidates
-                .iter()
-                .filter_map(|c| {
-                    let index = c.rfind("std/")?;
-                    let prefix_ok = index == 0 || c[..index].ends_with('/');
-                    prefix_ok.then(|| normalize_path(&format!("{std_dir}/{}", &c[index + 4..])))
-                })
-                .collect();
-            candidates.splice(0..0, mapped);
+            for path in candidates.clone() {
+                if let Some(tail) = path
+                    .strip_prefix("std/")
+                    .or_else(|| path.rsplit_once("/std/").map(|(_, tail)| tail))
+                {
+                    let mapped = normalize_path(&format!("{std_dir}/{tail}"));
+                    if let Some(source) = self.fs.read_file(&mapped) {
+                        return Some((mapped, source, format!("std/{tail}")));
+                    }
+                }
+            }
         }
-        for candidate in candidates {
-            if let Some(source) = self.fs.read_file(&candidate) {
-                return Some((candidate, source));
+        for path in candidates {
+            if let Some(source) = self.fs.read_file(path) {
+                return Some((path.clone(), source, raw));
             }
         }
         None
@@ -729,7 +751,7 @@ impl<'f> Session<'f> {
         (self.env, self.diagnostics)
     }
 
-    pub(crate) fn check_source(&mut self, path: Option<&str>, source: &str, importing: bool) {
+    pub(crate) fn check_source(&mut self, path: Option<&str>, source: &str) {
         let parsed = parse_file(source);
         for error in parsed.errors {
             self.diagnostics.push(Diag::from_diagnostic(
@@ -738,10 +760,14 @@ impl<'f> Session<'f> {
                 Diagnostic::new(error.span, error.message),
             ));
         }
-        self.check_commands(path, &parsed.file.commands, importing);
+        if self.env.importing {
+            self.check_commands(path, &parsed.file.commands);
+        } else {
+            self.check_root(path, &parsed.file.commands);
+        }
     }
 
-    fn check_commands(&mut self, path: Option<&str>, commands: &[Command], importing: bool) {
+    fn check_commands(&mut self, path: Option<&str>, commands: &[Command]) {
         for command in commands {
             match command {
                 Command::Import {
@@ -751,11 +777,11 @@ impl<'f> Session<'f> {
                 } => {
                     self.import(path, import, alias.as_ref().map(|a| a.name.clone()), *span);
                 }
-                Command::Theorem { .. } => self.theorem(path, command, importing),
+                Command::Theorem { .. } => self.theorem(path, command),
                 other => match elab_command(&mut self.env, other) {
                     Ok(names) => {
                         for declared in names {
-                            self.record_declaration(other, &declared, importing);
+                            self.record_declaration(other, &declared);
                         }
                     }
                     Err(diag) => {
@@ -767,9 +793,9 @@ impl<'f> Session<'f> {
         }
     }
 
-    fn record_declaration(&mut self, command: &Command, name: &Name, importing: bool) {
+    fn record_declaration(&mut self, command: &Command, name: &Name) {
         if let Command::Axiom { span, .. } = command {
-            if let Some(info) = self.env.theorem(name.as_str()) {
+            if let Some(info) = self.env.theorem_exact(name) {
                 self.decls.push(Decl {
                     name: name.to_string(),
                     kind: "axiom".to_string(),
@@ -778,7 +804,7 @@ impl<'f> Session<'f> {
                     axioms: vec![name.to_string()],
                     uses_sorry: false,
                     datatypes: vec![],
-                    is_imported: importing,
+                    is_imported: self.env.importing,
                     line: span.line,
                     statement: print_term(&self.env, &info.statement),
                     tactics: vec![],
@@ -789,7 +815,7 @@ impl<'f> Session<'f> {
     }
 
     fn import(&mut self, from: Option<&str>, import: &str, alias: Option<String>, span: Span) {
-        let Some((resolved, source)) = self.resolve_import(from, import) else {
+        let Some((resolved, source, logical)) = self.resolve_import(from, import) else {
             self.diagnostics.push(Diag::from_diagnostic(
                 Severity::Error,
                 from,
@@ -797,6 +823,9 @@ impl<'f> Session<'f> {
             ));
             return;
         };
+        if !self.env.importing {
+            self.root_imports.push(logical);
+        }
         if !self.loaded.insert(resolved.clone()) {
             return;
         }
@@ -810,15 +839,18 @@ impl<'f> Session<'f> {
             self.env.push_namespace(alias);
         }
         let before = self.diagnostics.len();
-        self.check_source(Some(&resolved), &source, true);
+        self.check_source(Some(&resolved), &source);
         if alias.is_some() {
             self.env.pop_namespace();
         }
         self.env.mode = saved_mode;
         self.env.tier = saved_tier;
         self.env.importing = saved_importing;
-        if self.diagnostics.len() > before {
-            let count = self.diagnostics.len() - before;
+        let count = self.diagnostics[before..]
+            .iter()
+            .filter(|d| d.severity == Severity::Error)
+            .count();
+        if count > 0 {
             self.diagnostics.push(Diag::from_diagnostic(
                 Severity::Error,
                 from,
@@ -833,7 +865,7 @@ impl<'f> Session<'f> {
         }
     }
 
-    fn theorem(&mut self, path: Option<&str>, command: &Command, importing: bool) {
+    fn theorem(&mut self, path: Option<&str>, command: &Command) {
         let Command::Theorem {
             name,
             params,
@@ -866,6 +898,7 @@ impl<'f> Session<'f> {
             .into_iter()
             .collect();
         let tactics = policy::tactic_uses(proof);
+        let importing = self.env.importing;
         let refused_lines = if importing {
             BTreeSet::new()
         } else {

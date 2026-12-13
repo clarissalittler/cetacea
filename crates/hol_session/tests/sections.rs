@@ -486,3 +486,145 @@ theorem t (A B : Prop) : A -> A /\\ A := by
         "{found:?}"
     );
 }
+
+#[test]
+fn independent_glob_lists_intersect_on_actual_names_and_round_trip() {
+    let allow = |patterns: &[&str]| Policy {
+        allow_theorems: Some(names(patterns)),
+        ..Policy::default()
+    };
+    let mut policy = allow(&["and_*", "or_*"]);
+    policy.restrict_with(&allow(&["*_swap"]));
+    let mut policy: Policy =
+        serde_json::from_str(&serde_json::to_string(&policy).unwrap()).unwrap();
+    assert!(policy.theorem_problem("lib.and_swap").is_none());
+    assert!(policy.theorem_problem("or_swap").is_none());
+    assert!(policy.theorem_problem("and_intro").is_some());
+    assert!(policy.theorem_problem("iff_swap").is_some());
+    policy.deny_theorems = names(&["and_swap"]);
+    assert!(policy.theorem_problem("lib.and_swap").is_some());
+    policy.restrict_with(&allow(&[]));
+    assert!(policy.theorem_problem("or_swap").is_some());
+}
+
+#[test]
+fn hint_trials_share_only_the_prefix_and_respect_its_logic() {
+    use std::cell::Cell;
+    struct CountingFs(Cell<usize>);
+    impl hol_session::FileSystem for CountingFs {
+        fn read_file(&self, path: &str) -> Option<String> {
+            assert_eq!(path, "before.ctea");
+            self.0.set(self.0.get() + 1);
+            Some(String::new())
+        }
+    }
+    let fs = CountingFs(Cell::new(0));
+    let source = "\
+import before.ctea
+logic fol_nat
+namespace N
+theorem earlier (n : Nat) : n = n := by
+  refl
+theorem here (n : Nat) : n = n := by
+  sorry
+end N
+import later.ctea
+";
+    let opts = Options {
+        tier: Some(hol_syntax::Tier::Fol),
+        ..Options::default()
+    };
+    let found = hints(&fs, opts, Some("work.ctea"), source, 6);
+    assert_eq!(fs.0.get(), 1);
+    assert!(
+        found
+            .iter()
+            .any(|h| h.tactic == "apply N.earlier" && h.closes_goal),
+        "{found:?}"
+    );
+}
+
+#[test]
+fn calc_links_are_children_and_report_trust_on_the_inner_tactic() {
+    let source = "\
+logic fol_nat
+theorem t (x : Nat) : x = x := by
+  calc x = x := by
+        sorry
+    _ = x := by
+        refl
+";
+    let opts = Options {
+        policy: Policy {
+            deny_sorry: true,
+            ..Policy::default()
+        },
+        ..Options::default()
+    };
+    let result = analyze(&fs(), opts, None, source, None);
+    assert_eq!(result.diagnostics.len(), 1);
+    assert_eq!(result.diagnostics[0].line, 4);
+    let steps = &result.theorems[0].steps;
+    assert_eq!(
+        steps.iter().find(|s| s.line == 4).unwrap().introduces,
+        vec!["sorry"]
+    );
+    assert!(steps
+        .iter()
+        .find(|s| s.line == 3)
+        .unwrap()
+        .introduces
+        .is_empty());
+    let overrun = source.replace("        sorry", "        refl\n        show_goal");
+    assert!(check(&overrun, Policy::default()).has_errors());
+}
+
+#[test]
+fn suggestions_replace_the_current_hole_and_leave_sibling_proofs_alone() {
+    let source = "\
+theorem prove_pair (P Q : Prop) (hp : P) (hq : Q) : P /\\ Q := by
+  split
+  sorry
+  exact hq
+";
+    let result = check(source, Policy::default());
+    assert_eq!(result.goals_at(3).unwrap().1[0].target, "P");
+    let found = hints(&fs(), Options::default(), None, source, 3);
+    let exact = found.iter().find(|hint| hint.tactic == "exact hp").unwrap();
+    assert!(exact.replace);
+    let fixed = source.replace("  sorry", &exact.insertion);
+    assert_eq!(
+        check(&fixed, Policy::default()).decls[0].status,
+        DeclStatus::Accepted
+    );
+
+    let restricted = Options {
+        policy: Policy {
+            deny_tactics: names(&["exact"]),
+            ..Policy::default()
+        },
+        ..Options::default()
+    };
+    assert!(!hints(&fs(), restricted, None, source, 3)
+        .iter()
+        .any(|h| h.tactic == "exact hp"));
+}
+
+#[test]
+fn nested_admit_has_its_own_goal_even_on_the_last_line_of_a_block() {
+    let source = "\
+theorem t (P Q : Prop) (hp : P) (hq : Q) : Q := by
+  have helper : P := by
+    admit
+  exact hq
+";
+    let result = check(source, Policy::default());
+    assert_eq!(result.goals_at(3).unwrap().1[0].target, "P");
+    let found = hints(&fs(), Options::default(), None, source, 3);
+    assert!(
+        found
+            .iter()
+            .any(|h| h.replace && h.insertion == "    exact hp"),
+        "{found:?}"
+    );
+}

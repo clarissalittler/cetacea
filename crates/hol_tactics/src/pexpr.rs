@@ -43,12 +43,22 @@ fn kernel(span: Span) -> impl Fn(hol_kernel::KernelError) -> Diagnostic {
 
 impl<'a> ProofCtx<'a> {
     pub fn new(env: &'a Env, base_scope: &Scope, goal: &'a Goal, subst: Subst) -> ProofCtx<'a> {
+        let mut subst = subst;
+        let rules = Rules::definitional(env, &mut subst);
+        Self::with_rules(env, base_scope, goal, subst, rules)
+    }
+
+    pub(crate) fn with_rules(
+        env: &'a Env,
+        base_scope: &Scope,
+        goal: &'a Goal,
+        subst: Subst,
+        rules: Rules,
+    ) -> ProofCtx<'a> {
         let mut scope = base_scope.clone();
         for var in &goal.vars {
             scope.push(var.clone());
         }
-        let mut subst = subst;
-        let rules = Rules::definitional(env, &mut subst);
         ProofCtx {
             env,
             goal,
@@ -432,25 +442,41 @@ impl<'a> ProofCtx<'a> {
     /// unification, first syntactically and then up to definitional
     /// unfolding. The result is fully instantiated.
     pub fn coerce(&mut self, thm: Thm, expected: &Term, span: Span) -> Result<Thm> {
-        let concl = self.subst.apply(thm.concl());
+        let conversion = self.conversion(thm.concl(), expected, span)?;
+        let thm = self.subst.apply_thm(&thm).map_err(kernel(span))?;
+        match conversion {
+            Some(eq) => eq_mp(&eq, &thm).map_err(kernel(span)),
+            None => Ok(thm),
+        }
+    }
+
+    /// Prepare the same coercion for a proof built later from subgoals.
+    /// Syntactic unification needs no conversion theorem.
+    pub(crate) fn conversion(
+        &mut self,
+        concl: &Term,
+        expected: &Term,
+        span: Span,
+    ) -> Result<Option<Thm>> {
+        let concl = self.subst.apply(concl);
         let expected = self.subst.apply(expected);
         let mut trial = self.subst.clone();
         if trial.unify(&concl, &expected) {
             self.subst = trial;
-            return self.subst.apply_thm(&thm).map_err(kernel(span));
+            return Ok(None);
         }
         let nc = self.norm(&concl).map_err(kernel(span))?;
         let ne = self.norm(&expected).map_err(kernel(span))?;
         let mut trial = self.subst.clone();
         if trial.unify(&rhs(&nc), &rhs(&ne)) {
             self.subst = trial;
-            let thm = self.subst.apply_thm(&thm).map_err(kernel(span))?;
+            let concl = self.subst.apply(&concl);
             let expected = self.subst.apply(&expected);
-            let nc = self.norm(thm.concl()).map_err(kernel(span))?;
+            let nc = self.norm(&concl).map_err(kernel(span))?;
             let ne = self.norm(&expected).map_err(kernel(span))?;
             if rhs(&nc) == rhs(&ne) {
                 let bridge = trans(&nc, &sym(&ne).map_err(kernel(span))?).map_err(kernel(span))?;
-                return eq_mp(&bridge, &thm).map_err(kernel(span));
+                return Ok(Some(bridge));
             }
         }
         Err(Diagnostic::new(

@@ -69,39 +69,36 @@
         </p>
 
         <h2 id="screen">The screen</h2>
-        <p>Here is the editor, drawn as a map:</p>
-
-        <div class="screen" role="img" aria-label="Layout of the editor: a toolbar on top, the editor on the left, and panels on the right">
+        <div class="screen" role="img" aria-label="The editor shows the source beside the current goal, with file controls above and the verdict and logic below">
           <div class="screen-top">
-            <span>Load example…</span><span>Open a book file…</span><span>Logic</span><span>Section</span>
-            <span class="go">Check</span><span>Suggest a tactic</span><span>Share</span><span>Save</span>
+            <span>Cetacea</span><span>Open</span><span>Reference</span><span>Tutorial</span><span>Share</span><span>Save</span>
           </div>
           <div class="screen-editor">theorem and_swap (P Q : Prop) : …
   intro h
   split
-  exact h.right
+  sorry
   exact h.left</div>
           <div class="screen-side">
-            <span class="status">1 accepted · logic fol, mode constructive</span>
-            <span>Goals</span><span>Diagnostics</span><span>Suggested tactics</span>
-            <span>Proof explanation</span><span>Theorem library</span><span>Tactic reference</span>
+            <span>Unfinished goal · Line 4</span>
+            <code>⊢ Q</code>
+            <span>Given &nbsp; h : P ∧ Q</span>
+            <span>Suggest a tactic &nbsp; Explain</span>
           </div>
+          <div class="screen-top bottom"><span>1 incomplete</span><span>Check</span><span>First-order logic</span></div>
         </div>
 
         <p>
-          You type on the left. Everything on the right is the checker talking back, and it talks back
-          constantly: a moment after you stop typing, it has re-checked the whole file. (The
-          <strong>Check</strong> button is there for when you want to be sure, but you will rarely need it.)
+          You type on the left. On the right, Cetacea shows the goal at the cursor and what you can use to prove it.
+          On a narrow screen the goal sits below the editor. Cetacea checks your file a moment after you stop typing.
+          You can also press <strong>Check</strong> at the bottom.
         </p>
         <ul>
-          <li>The <strong>status line</strong> at the top right is the verdict on the whole file: how many theorems
-            are accepted, how many are incomplete, how many failed.</li>
-          <li><strong>Goals</strong> shows where you are in the proof your cursor is in. This is the panel you will
-            look at most.</li>
-          <li><strong>Diagnostics</strong> is where errors appear. Click one and the cursor jumps to the line.</li>
-          <li><strong>Suggested tactics</strong>, <strong>Proof explanation</strong>, <strong>Theorem
-            library</strong> and <strong>Tactic reference</strong> are help of various kinds. We'll meet each
-            one below.</li>
+          <li>The <strong>status line</strong> at the bottom reports how many theorems are accepted,
+            incomplete or failed. Use <strong>Next unfinished</strong> to jump to another placeholder.</li>
+          <li>The <strong>Goals</strong> panel shows the current goal. If there are more, click the count to see them.</li>
+          <li><strong>Diagnostics</strong> appears when the checker has something to report. Click a line number to jump there. Expand the message count to read any others.</li>
+          <li><strong>Suggest a tactic</strong> and <strong>Explain</strong> help with the current proof.
+            <strong>Reference</strong> opens the tactic guide and the searchable theorem library.</li>
         </ul>
 
         <h2 id="first-proof">Your first proof</h2>
@@ -151,10 +148,9 @@
         </table>
 
         <p>
-          Now watch the proof happen. At every moment the checker holds a <strong>goal</strong>: the things you
-          have (your <em>hypotheses</em>, each with a name) above a dashed line, and the thing you still have to
-          prove (the <em>target</em>) below it, after a <code>⊢</code>. Each tactic changes the goal. Here is
-          the goal after each line:
+          The <strong>target</strong> after <code>⊢</code> is what you still have to prove.
+          Under <strong>Given</strong> you see your <strong>hypotheses</strong>, each with a name.
+          Watch how the goal changes as you move down the proof.
         </p>
 
         <div class="steps">
@@ -179,7 +175,7 @@
           </div>
           <div class="step">
             <code>  exact h.left</code>
-            <div><div class="goal done">No goals remain.</div></div>
+            <div><div class="goal done">✓ Proved</div></div>
           </div>
         </div>
 
@@ -187,7 +183,7 @@
         <ol>
           <li>You start with nothing in hand, owing the whole statement.</li>
           <li><code>intro h</code> handles the <code>-&gt;</code>. To prove "if A then B," you assume A and prove
-            B, so the premise moves above the line and gets the name you gave it, <code>h</code>.</li>
+            B, so the premise moves under Given and gets the name you gave it, <code>h</code>.</li>
           <li><code>split</code> handles the <code>/\</code> in the target. To prove "Q and P" you prove each
             half, so one goal becomes two.</li>
           <li><code>exact h.right</code> closes the first goal. <code>h</code> is a proof of
@@ -196,15 +192,16 @@
           <li><code>exact h.left</code> closes the second the same way, and there is nothing left to prove.</li>
         </ol>
         <p>
-          The status line now reads <span class="statusline">1 accepted · logic fol, mode constructive</span>.
+          The status line now reads <span class="statusline">1 accepted</span>.
           That's it; that's a checked proof.
         </p>
 
         <h2 id="goals">Living in the Goals panel</h2>
         <p>
           You do not have to keep that table of goals in your head, because the Goals panel <em>is</em> that
-          table. <strong>Put your cursor on any line of a proof, and the panel shows the goal after that
-          line.</strong> Put it on the <code>theorem</code> line and you see where you started.
+          table. <strong>Put your cursor on a tactic to see the goal after that
+          step.</strong> On the <code>theorem</code> line you see where you started. On <code>sorry</code>
+          you see the goal that still needs a proof there.
         </p>
         <p>
           Try it now: open the proof above, click on the <code>split</code> line, and then move down one line at
@@ -342,7 +339,7 @@
         <p>
           The checker goes along with it, but it doesn't forget. The theorem is not <em>accepted</em>; it is
           <em>incomplete</em>, and the status line says so:
-          <span class="statusline">1 incomplete · logic fol, mode constructive</span>.
+          <span class="statusline">1 incomplete</span>.
         </p>
         <p>
           <code>sorry</code> is how you work on one part of a proof without the rest shouting at you. Sketch
@@ -352,21 +349,20 @@
         </p>
 
         <h2 id="stuck">Getting unstuck</h2>
-        <p>Three of the panels on the right exist for the moment when you don't know what to type.</p>
+        <p>Start with the goal at the cursor.</p>
         <p>
-          <strong>Suggest a tactic.</strong> Put the cursor on a line of a proof and press the button. The
-          checker looks at the goal at that point and proposes moves that fit it. Each suggestion has actually
-          been run before you see it, so nothing on the list is a guess that might not even apply. Click one to
-          insert it. Use this the way you'd use a hint in the back of the book: after you've had a real try.
+          <strong>Suggest a tactic.</strong> Cetacea tries each suggestion before showing it.
+          Click a suggestion to insert it after the current line. On <code>sorry</code> it replaces
+          the placeholder. Try this on the example above. The goal is <code>Q</code> and
+          <code>exact h.right</code> proves it. If your chosen tactic creates new goals, you get
+          a fresh <code>sorry</code> for each one.
         </p>
         <p>
-          <strong>Proof explanation.</strong> With the cursor inside a theorem, this panel lists the proof step
-          by step in plain words — "assume the premise," and so on — with the step you're on marked. It's
-          handy for reading a proof somebody else wrote, including the book's.
+          <strong>Explain</strong> describes the current step in words. Open <strong>Full proof</strong>
+          for the whole sequence, or <strong>Kernel details</strong> for the rules the checker used.
         </p>
         <p>
-          <strong>Tactic reference.</strong> At the bottom of the right-hand side, every tactic is listed by
-          what it's for. Click a row to open it.
+          <strong>Reference</strong> groups tactics by what they do. Click a row to open it.
         </p>
 
         <h2 id="moves">The moves, on one page</h2>
@@ -455,7 +451,7 @@ theorem swap_inside (a b c : Nat) : (a + b) + c = (b + a) + c := by
           <code>n</code> and <code>m</code> you mean, since there's more than one sum it could apply to.
         </p>
         <p>
-          How do you know <code>add_comm</code> exists? The <strong>Theorem library</strong> panel. Type
+          How do you know <code>add_comm</code> exists? Open <strong>Reference</strong> and choose <strong>Theorem library</strong>. Type
           <code>comm</code> or <code>add</code> into its search box and it lists every theorem whose name or
           statement matches, along with exactly what each one says. Searching there before proving a small fact
           yourself is a very good habit.
@@ -504,6 +500,7 @@ theorem small_sum : 2 + 3 = 5 := by
 
         <h2 id="menus">The menus</h2>
 
+        <p>Click the logic name at the bottom right of the editor to see the logic and section settings.</p>
         <h3>Logic</h3>
         <p>
           Cetacea can check three sizes of mathematics, and a file says which one it wants with a
@@ -520,7 +517,7 @@ theorem small_sum : 2 + 3 = 5 := by
           </tbody>
         </table>
         <p>
-          The <strong>Logic</strong> menu is the setting for files that don't have such a line. If you write
+          The <strong>Default logic</strong> menu is the setting for files that don't have such a line. If you write
           <code>Nat</code> in a file that hasn't asked for numbers, the checker tells you which line to add.
         </p>
         <p>
@@ -563,12 +560,13 @@ theorem small_sum : 2 + 3 = 5 := by
           from a moment ago: <code>by_contra</code> is a classical move, and this file never asked for them.)
         </p>
         <p>
-          When a section is selected, a <strong>Section rules</strong> panel appears on the right listing
+          When a section is selected, the settings show <strong>Section rules</strong> listing
           exactly what's allowed, so you never have to guess. Choose "No section rules" to have everything
           available.
         </p>
 
         <h3>Open a book file</h3>
+        <p>Choose <strong>Open</strong>, then use the <strong>Proofs, Checked</strong> menu.</p>
         <p>
           Every file that goes with the book is in this menu, chapter by chapter: the worked examples, the
           deliberately wrong proofs each chapter picks apart, the exercises, and the solutions. Opening one
@@ -582,8 +580,8 @@ theorem small_sum : 2 + 3 = 5 := by
 
         <h3>Load example</h3>
         <p>
-          A handful of short, complete files that show off one thing each — a good place to poke around once
-          you've finished this page.
+          Choose <strong>Open</strong> and use the <strong>Example</strong> menu for short files
+          that show off one thing each.
         </p>
 
         <h3>Save and Share</h3>
@@ -594,8 +592,8 @@ theorem small_sum : 2 + 3 = 5 := by
           discussion post and they see exactly what you see.
         </p>
         <p>
-          Your instructor may send you a link of the same kind for an assignment. Those open with an
-          <strong>Assignment</strong> panel on the right, which lists the theorems you're asked to prove and
+          Your instructor may send you a link of the same kind for an assignment. Expand
+          <strong>Assignment</strong> in the goal pane. It lists the theorems you're asked to prove and
           keeps track of which ones are done.
         </p>
 
@@ -627,7 +625,7 @@ theorem small_sum : 2 + 3 = 5 := by
             the proof it leaves for you.</li>
           <li>Read <a href="https://github.com/clarissalittler/cetacea/tree/main/docs/book#readme"><em>Proofs,
             Checked</em></a>. Start at Chapter 1, pick "Chapter 1" in the Section menu, and open the chapter's
-            files from the Book menu as you go.</li>
+            files from the Open menu as you go.</li>
           <li>If you'd rather work in a terminal, or you're an instructor with a stack of files to check, the
             same checker is a command-line program. It's in the
             <a href="https://github.com/clarissalittler/cetacea">repository</a>, along with everything else.</li>

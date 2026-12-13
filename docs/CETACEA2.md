@@ -126,10 +126,14 @@ course cannot drift from the book.
 
 The same rules are available without a course file: `--allow-tactics`,
 `--deny-tactics`, `--allow-theorems` (`none` for an empty list),
-`--deny-theorems`, and `--advisory`. Flags only ever restrict a section
-further.
+`--deny-theorems`, and `--advisory`. When a section, command-line flags,
+and a manifest each supply an allow list, a citation must match an entry
+in every list. For example, `and_comm` satisfies both `and_*` and
+`*_comm`. This differs from extending a section, where a child adds to
+its parent's list. A denial takes precedence in either case.
 
-In the browser, the **Section** menu applies a section of the bundled
+In the browser, click the logic name in the bottom bar. The
+**Section** menu there applies a section of the bundled
 course (`web2/course.js`, generated from the course file by
 `scripts/build_web_course.py`). A Section rules panel shows what is
 available, suggested tactics never include anything the section
@@ -160,8 +164,8 @@ The introduction and elimination rules are listed by name, because they
 are the rule table the course teaches; equational bookkeeping (`sym`,
 `eq_mp`, instantiation) is counted. Rules a tactic tried on the way are
 included, so this shows what the tactic did, not a minimal proof. With
-`--json` the same data appears under `derivations`, and the browser's
-Proof explanation panel shows it under each step of a finished proof.
+`--json` the same data appears under `derivations`, and the browser shows it
+under **Explain** → **Kernel details** in a finished proof.
 
 The recording also makes three diagnostics point at a line instead of
 at a whole theorem:
@@ -181,21 +185,32 @@ manifest:
 cargo run -p hol_cli -- --make-assignment "Homework 3" hw3_skeleton.ctea > hw3.json
 ```
 
-The manifest pins each theorem's statement, the allowed imports, and a
-policy (by default no `sorry` and no axioms). Add `--course FILE
---section ID` to write that section's tactic and theorem rules into the
-manifest, so the assignment is graded under them wherever it is checked;
-or edit the policy by hand (`"deny_tactics": ["simp"]`,
-`"allow_theorems": ["add_*"]`, `"deny_classical": true`). Grade with:
+Each theorem has a readable `statement` and a machine-generated
+`signature` that records its parameters and the elaborated proposition.
+Renaming a parameter or a bound variable is fine. Replacing an arbitrary
+type with `Nat` changes the signature even if both statements print as
+`x = x`. Regenerate the manifest when you change the skeleton. Older
+manifests without signatures still compare the printed statements.
+
+The skeleton's direct imports become the `allowed_imports` list.
+Mapped standard library paths use names such as `std/prelude.ctea`.
+Other paths must match exactly after simplifying `.` and `..`.
+An empty list now forbids all imports. If an older manifest used
+`[]` to allow any import, remove the field to keep that behavior.
+
+The default policy forbids `sorry` and root axioms. Add `--course FILE
+--section ID` when generating the manifest to include that section's
+rules, or edit the policy by hand. To grade a submission, run
 
 ```sh
 cargo run -p hol_cli -- --assignment hw3.json --json submission.ctea
 ```
 
-A submission that changes a statement, drops a theorem, or imports a
-file outside the allowed list fails with an `assignment violation`
-line, and the JSON carries an `assignment` object with each theorem's
-status and `complete: true|false`.
+The JSON `assignment` object gives the status of each required theorem.
+Both `assignment.complete` and the top-level `ok` are true only when
+all required theorems are accepted, the imports are allowed, and the
+whole file passes checking under the policy. The CLI exits successfully
+under the same conditions.
 
 To hand the assignment out through the browser, open the skeleton in
 the web UI, and share it: the link carries the source, and if you add
@@ -206,12 +221,20 @@ Assignment panel with each required theorem's status.
 
 The editor (`web2/index.html`) runs entirely in the browser. It checks
 as you type, shows the goal at the cursor, marks errors inline, explains each step, searches
-the library, and offers tactic suggestions that were run before being
-shown. Share creates a link that reproduces the file. Save downloads
-it. The Logic menu sets the default tier for files without a `logic`
-line.
+the library, and checks each tactic suggestion before displaying it.
+For each hint request, the checker processes the preceding declarations
+once and retries only the active theorem with each proposed insertion.
+On a `sorry` or `admit` line the goal pane shows what that placeholder
+stands for. Choosing a suggestion replaces the placeholder, leaving a
+fresh `sorry` for each new subgoal. Elsewhere suggestions insert after
+the selected line. Expand the count to see other goals. **Explain**
+describes the current step and can show the full proof.
 
-The **Book** menu opens any of the book's companion files
+**Reference** opens the tactic guide and searchable theorem library.
+**Share** copies a link to the file. **Save** downloads it. The logic
+name in the bottom bar opens the default tier and section settings.
+
+The **Open** menu offers examples and the book's companion files
 (`web2/book.js`, generated from `docs/book/code` by
 `scripts/build_web_book.py`, and checked for staleness in CI). Opening
 one selects that chapter's section, and a student's work on each file
