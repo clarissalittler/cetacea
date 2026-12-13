@@ -447,3 +447,42 @@ fn constructive_mode_points_at_the_classical_step() {
         "this step cites a theorem that was proved classically"
     );
 }
+
+#[test]
+fn hints_use_the_outer_connective_even_with_nested_implications() {
+    let source = "\
+theorem identity_and_true (P : Prop) : (P -> P) /\\ True := by
+  split
+  intro hp
+  exact hp
+  trivial
+theorem use_pair (P : Prop) : (P -> P) /\\ True := by
+  sorry
+";
+    let found = hints(&fs(), Options::default(), Some("hw.ctea"), source, 6);
+    assert!(
+        found
+            .iter()
+            .any(|h| h.tactic == "apply identity_and_true" && h.closes_goal),
+        "{found:?}"
+    );
+}
+
+#[test]
+fn hints_inside_a_block_use_its_goals_and_indentation() {
+    let source = "\
+theorem t (A B : Prop) : A -> A /\\ A := by
+  intro ha
+  have helper : B -> A := by
+    intro hb
+    sorry
+  sorry
+";
+    let found = hints(&fs(), Options::default(), Some("hw.ctea"), source, 4);
+    assert!(
+        found
+            .iter()
+            .any(|h| h.insertion == "    exact ha" && h.closes_goal),
+        "{found:?}"
+    );
+}

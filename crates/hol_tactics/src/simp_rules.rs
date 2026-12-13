@@ -3,13 +3,13 @@
 //! (`x = x <-> True`), and propositional simplifications with `True` and
 //! `False`. Every rule is a kernel theorem built from primitive rules.
 
-use hol_elab::Env;
+use hol_elab::{elab_theorem_header, Env};
 use hol_kernel::{
-    and_intro, and_left, and_right, assume, beta_norm, eq_mp, eta, exists_elim, exists_intro,
-    false_elim, forall_elim, forall_intro, iff_intro, imp_elim, imp_intro, mk_comb, or_elim,
-    or_left, or_right, refl, sym, trans, true_intro, DatatypeInfo, KernelError, Name, Term, Thm,
-    Type,
+    and_intro, and_left, and_right, assume, beta_norm, eta, exists_elim, exists_intro, false_elim,
+    forall_elim, forall_intro, iff_intro, imp_elim, imp_intro, mk_comb, or_elim, or_left, or_right,
+    refl, sym, trans, true_intro, DatatypeInfo, KernelError, Name, Term, Thm, Type,
 };
+use hol_syntax::{parse_file, Command};
 
 fn iff_of(forward: Thm, backward: Thm) -> hol_kernel::Result<Thm> {
     iff_intro(&forward, &backward)
@@ -74,7 +74,7 @@ pub fn datatype_rules(env: &Env) -> Vec<(String, Thm)> {
             let Some(injective) = &ctor.injective else {
                 continue;
             };
-            if let Ok(rule) = injectivity_iff(env, &ctor.name, injective) {
+            if let Ok(rule) = injectivity_iff(&ctor.name, injective) {
                 out.push((format!("{}.inj", ctor.name), rule));
             }
         }
@@ -93,7 +93,7 @@ fn flip_negation(neg: &Thm) -> hol_kernel::Result<Thm> {
 
 /// `forall xs ys. c xs = c ys <-> x1 = y1 /\ ...` from the injectivity
 /// principle, whose converse is congruence.
-fn injectivity_iff(env: &Env, ctor: &Name, injective: &Thm) -> hol_kernel::Result<Thm> {
+fn injectivity_iff(ctor: &Name, injective: &Thm) -> hol_kernel::Result<Thm> {
     let (opened, vars) = open_foralls(injective)?;
     let (eq, conj) = opened.concl().dest_imp().expect("implication");
     let (lhs, rhs) = eq.dest_eq().expect("equation");
@@ -113,7 +113,6 @@ fn injectivity_iff(env: &Env, ctor: &Name, injective: &Thm) -> hol_kernel::Resul
             format!("congruence did not rebuild `{}` for `{ctor}`", eq),
         ));
     }
-    let _ = env;
     let backward = imp_intro(&conj, &congruence)?;
     let iff = iff_of(opened, backward)?;
     regeneralize(iff, &vars)
@@ -143,188 +142,48 @@ pub fn reflexivity_rule() -> hol_kernel::Result<Thm> {
     forall_intro(&x, &iff_of(forward, backward)?)
 }
 
-/// Propositional simplifications with `True` and `False`.
-pub fn propositional_rules() -> hol_kernel::Result<Vec<(String, Thm)>> {
-    let p = Term::free("P", Type::prop());
-    let t = Term::true_();
-    let f = Term::false_();
-    let hp = assume(&p)?;
-    let ht = true_intro();
-    let mut out = Vec::new();
+thread_local! {
+    pub(crate) static PROPOSITIONAL_RULES: Vec<(String, Thm)> = prove_decision_rules();
+}
 
-    // True /\ P <-> P
-    let lhs = Term::and(&t, &p)?;
-    let forward = imp_intro(&lhs, &and_right(&assume(&lhs)?)?)?;
-    let backward = imp_intro(&p, &and_intro(&ht, &hp)?)?;
-    out.push((
-        "and_true_left".to_string(),
-        forall_intro(&p, &iff_of(forward, backward)?)?,
-    ));
-
-    // P /\ True <-> P
-    let lhs = Term::and(&p, &t)?;
-    let forward = imp_intro(&lhs, &and_left(&assume(&lhs)?)?)?;
-    let backward = imp_intro(&p, &and_intro(&hp, &ht)?)?;
-    out.push((
-        "and_true_right".to_string(),
-        forall_intro(&p, &iff_of(forward, backward)?)?,
-    ));
-
-    // False /\ P <-> False, P /\ False <-> False
-    for (name, lhs, take_left) in [
-        ("and_false_left", Term::and(&f, &p)?, true),
-        ("and_false_right", Term::and(&p, &f)?, false),
-    ] {
-        let assumed = assume(&lhs)?;
-        let falsity = if take_left {
-            and_left(&assumed)?
-        } else {
-            and_right(&assumed)?
+/// Check the fixed rules once, independently of any user's declarations.
+/// The bare environment has no library, and these proofs do not use
+/// `decide` itself. Their names never enter the user's namespace.
+fn prove_decision_rules() -> Vec<(String, Thm)> {
+    let mut env = Env::bare();
+    env.importing = true;
+    let parsed = parse_file(include_str!("decision.ctea"));
+    assert!(
+        parsed.errors.is_empty(),
+        "decision.ctea: {:?}",
+        parsed.errors
+    );
+    let mut rules = Vec::new();
+    for command in parsed.file.commands {
+        if let Command::Logic(tier, _) = command {
+            env.tier = tier;
+            continue;
+        }
+        let Command::Theorem {
+            name,
+            params,
+            statement,
+            proof,
+            header_span,
+            ..
+        } = command
+        else {
+            panic!("decision.ctea must contain only theorems")
         };
-        let forward = imp_intro(&lhs, &falsity)?;
-        let backward = imp_intro(&f, &false_elim(&assume(&f)?, &lhs)?)?;
-        out.push((
-            name.to_string(),
-            forall_intro(&p, &iff_of(forward, backward)?)?,
-        ));
+        let header = elab_theorem_header(&env, &name, &params, &statement, header_span)
+            .expect("valid decision rule");
+        let thm = crate::prove(&env, &header, &proof)
+            .unwrap_or_else(|failure| panic!("decision.ctea: {:?}", failure.diagnostic))
+            .thm;
+        assert!(thm.tags().is_empty(), "unexpected trust in {}", name.name);
+        rules.push((name.name, thm));
     }
-
-    // False \/ P <-> P, P \/ False <-> P
-    for (name, lhs, false_left) in [
-        ("or_false_left", Term::or(&f, &p)?, true),
-        ("or_false_right", Term::or(&p, &f)?, false),
-    ] {
-        let assumed = assume(&lhs)?;
-        let from_false = false_elim(&assume(&f)?, &p)?;
-        let forward_body = if false_left {
-            or_elim(&assumed, &from_false, &hp)?
-        } else {
-            or_elim(&assumed, &hp, &from_false)?
-        };
-        let forward = imp_intro(&lhs, &forward_body)?;
-        let backward_body = if false_left {
-            or_right(&f, &hp)?
-        } else {
-            or_left(&hp, &f)?
-        };
-        let backward = imp_intro(&p, &backward_body)?;
-        out.push((
-            name.to_string(),
-            forall_intro(&p, &iff_of(forward, backward)?)?,
-        ));
-    }
-
-    // True \/ P <-> True, P \/ True <-> True
-    for (name, lhs, true_left) in [
-        ("or_true_left", Term::or(&t, &p)?, true),
-        ("or_true_right", Term::or(&p, &t)?, false),
-    ] {
-        let forward = imp_intro(&lhs, &ht)?;
-        let backward_body = if true_left {
-            or_left(&ht, &p)?
-        } else {
-            or_right(&p, &ht)?
-        };
-        let backward = imp_intro(&t, &backward_body)?;
-        out.push((
-            name.to_string(),
-            forall_intro(&p, &iff_of(forward, backward)?)?,
-        ));
-    }
-
-    // (True -> P) <-> P
-    let lhs = Term::imp(&t, &p)?;
-    let forward = imp_intro(&lhs, &imp_elim(&assume(&lhs)?, &ht)?)?;
-    let backward = imp_intro(&p, &imp_intro(&t, &hp)?)?;
-    out.push((
-        "imp_true_left".to_string(),
-        forall_intro(&p, &iff_of(forward, backward)?)?,
-    ));
-
-    // (P -> True) <-> True
-    let lhs = Term::imp(&p, &t)?;
-    let forward = imp_intro(&lhs, &ht)?;
-    let backward = imp_intro(&t, &imp_intro(&p, &ht)?)?;
-    out.push((
-        "imp_true_right".to_string(),
-        forall_intro(&p, &iff_of(forward, backward)?)?,
-    ));
-
-    // (False -> P) <-> True
-    let lhs = Term::imp(&f, &p)?;
-    let forward = imp_intro(&lhs, &ht)?;
-    let backward = imp_intro(&t, &imp_intro(&f, &false_elim(&assume(&f)?, &p)?)?)?;
-    out.push((
-        "imp_false_left".to_string(),
-        forall_intro(&p, &iff_of(forward, backward)?)?,
-    ));
-
-    // not True <-> False   (True -> False <-> False)
-    let lhs = Term::not(&t)?;
-    let forward = imp_intro(&lhs, &imp_elim(&assume(&lhs)?, &ht)?)?;
-    let backward = imp_intro(&f, &false_elim(&assume(&f)?, &lhs)?)?;
-    out.push(("not_true".to_string(), iff_of(forward, backward)?));
-
-    // not False <-> True
-    let lhs = Term::not(&f)?;
-    let forward = imp_intro(&lhs, &ht)?;
-    let backward = imp_intro(&t, &imp_intro(&f, &assume(&f)?)?)?;
-    out.push(("not_false".to_string(), iff_of(forward, backward)?));
-
-    // (True <-> P) <-> P, (P <-> True) <-> P
-    for (name, lhs, true_left) in [
-        ("iff_true_left", Term::iff(&t, &p)?, true),
-        ("iff_true_right", Term::iff(&p, &t)?, false),
-    ] {
-        let assumed = assume(&lhs)?;
-        let forward_body = if true_left {
-            eq_mp(&assumed, &ht)?
-        } else {
-            eq_mp(&sym(&assumed)?, &ht)?
-        };
-        let forward = imp_intro(&lhs, &forward_body)?;
-        let to_true = imp_intro(&p, &ht)?;
-        let from_true = imp_intro(&t, &hp)?;
-        let backward_body = if true_left {
-            iff_intro(&from_true, &to_true)?
-        } else {
-            iff_intro(&to_true, &from_true)?
-        };
-        let backward = imp_intro(&p, &backward_body)?;
-        out.push((
-            name.to_string(),
-            forall_intro(&p, &iff_of(forward, backward)?)?,
-        ));
-    }
-
-    // (False <-> P) <-> not P, (P <-> False) <-> not P
-    let not_p = Term::not(&p)?;
-    for (name, lhs, false_left) in [
-        ("iff_false_left", Term::iff(&f, &p)?, true),
-        ("iff_false_right", Term::iff(&p, &f)?, false),
-    ] {
-        let assumed = assume(&lhs)?;
-        let falsity = if false_left {
-            eq_mp(&sym(&assumed)?, &hp)?
-        } else {
-            eq_mp(&assumed, &hp)?
-        };
-        let forward = imp_intro(&lhs, &imp_intro(&p, &falsity)?)?;
-        let from_false = imp_intro(&f, &false_elim(&assume(&f)?, &p)?)?;
-        let to_false = assume(&not_p)?;
-        let backward_body = if false_left {
-            iff_intro(&from_false, &to_false)?
-        } else {
-            iff_intro(&to_false, &from_false)?
-        };
-        let backward = imp_intro(&not_p, &backward_body)?;
-        out.push((
-            name.to_string(),
-            forall_intro(&p, &iff_of(forward, backward)?)?,
-        ));
-    }
-
-    Ok(out)
+    rules
 }
 
 /// `(forall x : A, True) <-> True`: a statement that holds at every

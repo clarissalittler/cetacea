@@ -6,7 +6,7 @@
 //! subgoals they create and insist that each block closes exactly its
 //! own goal.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, VecDeque};
 
 use hol_elab::{print_term, Diagnostic, Env, Scope, TheoremHeader};
 use hol_kernel::{
@@ -88,14 +88,12 @@ pub fn prove(
         eager: Vec::new(),
     };
     let goal = Goal {
-        id: 0,
         vars: Vec::new(),
         hyps: header.hyps.clone(),
         target: header.body.clone(),
     };
     let mut state = ProofState::new(goal);
     state.recording = !env.importing;
-    let mut failing_goal: Option<Goal> = None;
     let result = runner.run_block(&mut state, tactics).and_then(|_| {
         if let Some(goal) = state.current() {
             let remaining = state.open_count();
@@ -112,19 +110,9 @@ pub fn prove(
                 goal,
             ));
         }
-        let thm = match state.finish() {
-            Ok(thm) => thm,
-            Err(_) => {
-                return Err(Diagnostic::new(
-                    header.span,
-                    format!(
-                        "the kernel rejected the finished proof: {}",
-                        state.last_kernel_error.clone().unwrap_or_default()
-                    ),
-                ))
-            }
-        };
-        let mut thm = thm;
+        let mut thm = state.finish().map_err(|e| {
+            Diagnostic::new(header.span, format!("the kernel rejected the finished proof: {e}"))
+        })?;
         for (_, premise) in header.hyps.iter().rev() {
             thm = imp_intro(premise, &thm).map_err(kernel(header.span))?;
         }
@@ -180,20 +168,12 @@ pub fn prove(
                 all
             },
         }),
-        Err(diagnostic) => {
-            if failing_goal.is_none() {
-                failing_goal = runner
-                    .failing_goal
-                    .take()
-                    .or_else(|| state.current().cloned());
-            }
-            Err(Box::new(Failure {
-                diagnostic,
-                steps: runner.steps,
-                notes: runner.notes,
-                goal: failing_goal,
-            }))
-        }
+        Err(diagnostic) => Err(Box::new(Failure {
+            diagnostic,
+            steps: runner.steps,
+            notes: runner.notes,
+            goal: runner.failing_goal.or_else(|| state.current().cloned()),
+        })),
     }
 }
 
@@ -212,7 +192,7 @@ impl<'a> Runner<'a> {
 
     fn run_block(&mut self, state: &mut ProofState, tactics: &[Tactic]) -> Result<()> {
         for tactic in tactics {
-            let before = state.goals.clone();
+            let before = state.goals().to_vec();
             let Some(goal) = state.current().cloned() else {
                 return Err(Diagnostic::new(
                     tactic.span,
@@ -261,7 +241,7 @@ impl<'a> Runner<'a> {
             self.steps.push(StepRecord {
                 span: tactic.span,
                 before,
-                after: state.goals.clone(),
+                after: state.goals().to_vec(),
             });
         }
         Ok(())
@@ -275,10 +255,9 @@ impl<'a> Runner<'a> {
         what: &str,
         span: Span,
     ) -> Result<()> {
-        let goal_id = state.current().map(|g| g.id).expect("a goal to close");
         let expected_after = state.open_count() - 1;
         self.run_block(state, tactics)?;
-        if state.is_open(goal_id) || state.open_count() > expected_after {
+        if state.open_count() > expected_after {
             let goal = state.current().cloned().expect("open goal");
             let remaining = state.open_count() - expected_after;
             return Err(self.with_goal(
@@ -393,7 +372,6 @@ impl<'a> Runner<'a> {
                     ..goal.clone()
                 };
                 state.close(
-                    goal.id,
                     vec![subgoal],
                     Box::new(move |thms| false_elim(&thms[0], &target)),
                 );
@@ -411,7 +389,7 @@ impl<'a> Runner<'a> {
             )),
             TacticKind::Sorry => {
                 let thm = sorry(&goal.target).map_err(kernel(span))?;
-                state.close(goal.id, vec![], Box::new(move |_| Ok(thm.clone())));
+                state.close(vec![], Box::new(move |_| Ok(thm.clone())));
                 Ok(())
             }
             TacticKind::Have {
@@ -444,7 +422,7 @@ impl<'a> Runner<'a> {
                 let discharged = imp_intro(&premise, &thms[0])?;
                 eq_mp(&sym(&conv)?, &discharged)
             });
-            state.close(goal.id, vec![subgoal], just);
+            state.close(vec![subgoal], just);
             return Ok(());
         }
         if let Some(pred) = unfolded.dest_forall() {
@@ -475,7 +453,7 @@ impl<'a> Runner<'a> {
                 let generalized = forall_intro(&var, &thms[0])?;
                 eq_mp(&sym(&conv)?, &generalized)
             });
-            state.close(goal.id, vec![subgoal], just);
+            state.close(vec![subgoal], just);
             return Ok(());
         }
         let mut diag = Diagnostic::new(
@@ -512,7 +490,7 @@ impl<'a> Runner<'a> {
             ..goal.clone()
         };
         let just: Justification = Box::new(move |thms| imp_elim(&thms[0], &assume(&premise)?));
-        state.close(goal.id, vec![subgoal], just);
+        state.close(vec![subgoal], just);
         Ok(())
     }
 
@@ -527,7 +505,7 @@ impl<'a> Runner<'a> {
         let thm = ctx.elab_proof(expr)?;
         let thm = ctx.coerce(thm, &goal.target, span)?;
         let thm = ctx.finalize(&thm, span, "the theorem")?;
-        state.close(goal.id, vec![], Box::new(move |_| Ok(thm.clone())));
+        state.close(vec![], Box::new(move |_| Ok(thm.clone())));
         Ok(())
     }
 
@@ -706,7 +684,7 @@ impl<'a> Runner<'a> {
             }
             bridge(&subst, &rules, current, &target)
         });
-        state.close(goal.id, subgoals, just);
+        state.close(subgoals, just);
         Ok(())
     }
 
@@ -716,14 +694,14 @@ impl<'a> Runner<'a> {
         let normalized = rhs(&conv);
         if normalized.is_true() {
             let just: Justification = Box::new(move |_| eq_mp(&sym(&conv)?, &true_intro()));
-            state.close(goal.id, vec![], just);
+            state.close(vec![], just);
             return Ok(());
         }
         if let Some((a, b)) = normalized.dest_eq() {
             if a == b {
                 let a = a.clone();
                 let just: Justification = Box::new(move |_| eq_mp(&sym(&conv)?, &refl(&a)?));
-                state.close(goal.id, vec![], just);
+                state.close(vec![], just);
                 return Ok(());
             }
         }
@@ -744,7 +722,7 @@ impl<'a> Runner<'a> {
         let evaluated = rhs(&conv);
         if evaluated.is_true() {
             let just: Justification = Box::new(move |_| eq_mp(&sym(&conv)?, &true_intro()));
-            state.close(goal.id, vec![], just);
+            state.close(vec![], just);
             return Ok(());
         }
         if evaluated.is_false() {
@@ -799,7 +777,7 @@ impl<'a> Runner<'a> {
         for (_, hyp) in &goal.hyps {
             if hyp == &goal.target {
                 let thm = assume(hyp).map_err(kernel(span))?;
-                state.close(goal.id, vec![], Box::new(move |_| Ok(thm.clone())));
+                state.close(vec![], Box::new(move |_| Ok(thm.clone())));
                 return Ok(());
             }
             let nh = ctx.norm(hyp).map_err(kernel(span))?;
@@ -807,7 +785,7 @@ impl<'a> Runner<'a> {
                 let thm = assume(hyp).map_err(kernel(span))?;
                 let bridge = trans(&nh, &sym(&nt).map_err(kernel(span))?).map_err(kernel(span))?;
                 let thm = eq_mp(&bridge, &thm).map_err(kernel(span))?;
-                state.close(goal.id, vec![], Box::new(move |_| Ok(thm.clone())));
+                state.close(vec![], Box::new(move |_| Ok(thm.clone())));
                 return Ok(());
             }
         }
@@ -830,7 +808,7 @@ impl<'a> Runner<'a> {
             };
             let just: Justification =
                 Box::new(move |thms| eq_mp(&sym(&conv)?, &and_intro(&thms[0], &thms[1])?));
-            state.close(goal.id, vec![left, right], just);
+            state.close(vec![left, right], just);
             return Ok(());
         }
         if let Some((a, b)) = unfolded.dest_iff() {
@@ -844,7 +822,7 @@ impl<'a> Runner<'a> {
             };
             let just: Justification =
                 Box::new(move |thms| eq_mp(&sym(&conv)?, &iff_intro(&thms[0], &thms[1])?));
-            state.close(goal.id, vec![forward, backward], just);
+            state.close(vec![forward, backward], just);
             return Ok(());
         }
         Err(Diagnostic::new(
@@ -887,7 +865,7 @@ impl<'a> Runner<'a> {
             };
             eq_mp(&sym(&conv)?, &disj)
         });
-        state.close(goal.id, vec![subgoal], just);
+        state.close(vec![subgoal], just);
         Ok(())
     }
 
@@ -1055,7 +1033,7 @@ impl<'a> Runner<'a> {
             .map(|arm| (arm.ctor.name.clone(), arm.binders.clone()))
             .collect();
         let (subgoals, just) = self.destructure(goal, thm, &arm_specs, span)?;
-        state.close(goal.id, subgoals, just);
+        state.close(subgoals, just);
         for arm in arms {
             let what = format!("case `{}`", arm.ctor.name);
             self.run_block_closing(state, &arm.body, &what, arm.span)?;
@@ -1079,7 +1057,7 @@ impl<'a> Runner<'a> {
         }
         let (subgoals, just) =
             self.destructure(goal, thm, &[("intro".to_string(), names.to_vec())], span)?;
-        state.close(goal.id, subgoals, just);
+        state.close(subgoals, just);
         Ok(())
     }
 
@@ -1128,7 +1106,7 @@ impl<'a> Runner<'a> {
             let ex = exists_intro(&unfolded, &term, &thms[0])?;
             eq_mp(&sym(&conv)?, &ex)
         });
-        state.close(goal.id, vec![subgoal], just);
+        state.close(vec![subgoal], just);
         Ok(())
     }
 
@@ -1138,12 +1116,12 @@ impl<'a> Runner<'a> {
         let normalized = rhs(&conv);
         if normalized.is_true() {
             let just: Justification = Box::new(move |_| eq_mp(&sym(&conv)?, &true_intro()));
-            state.close(goal.id, vec![], just);
+            state.close(vec![], just);
             return Ok(());
         }
         if let Some(closed) = close_trivial(&normalized) {
             let just: Justification = Box::new(move |_| eq_mp(&sym(&conv)?, &closed));
-            state.close(goal.id, vec![], just);
+            state.close(vec![], just);
             return Ok(());
         }
         let Some((a, b)) = normalized.dest_eq() else {
@@ -1183,7 +1161,7 @@ impl<'a> Runner<'a> {
         }
         let a = a.clone();
         let just: Justification = Box::new(move |_| eq_mp(&sym(&conv)?, &refl(&a)?));
-        state.close(goal.id, vec![], just);
+        state.close(vec![], just);
         Ok(())
     }
 
@@ -1258,22 +1236,22 @@ impl<'a> Runner<'a> {
                 (goal.hyps[position].1.clone(), Some(position))
             }
         };
-        let (mut conv, count) = rewrite_occurrences(&mut ctx.subst, &rule, &subject, all, span)?;
+        let (mut conv, mut count) =
+            rewrite_occurrences(&mut ctx.subst, &rule, &subject, all, span)?;
         // The old checker searched the computed form of the goal; do the
         // same when the pattern does not occur literally.
         if conv.is_none() {
-            let probe_subst = ctx.subst.clone();
-            let probe_rule = rule.clone();
             let probe_rules = ctx.rules.equations_first();
             let found = hol_tactics_normalize_until(&ctx.subst, &probe_rules, &subject, |form| {
-                form != &subject && find_first_match(&probe_subst, &probe_rule, form).is_some()
+                form != &subject && find_first_match(&ctx.subst, &rule, form).is_some()
             })
             .map_err(kernel(span))?;
             if let Some(normalized) = found {
                 let computed = rhs(&normalized);
-                if let (Some(inner), _) =
+                if let (Some(inner), occurrences) =
                     rewrite_occurrences(&mut ctx.subst, &rule, &computed, all, span)?
                 {
+                    count = occurrences;
                     conv = Some(trans(&normalized, &inner).map_err(kernel(span))?);
                 }
             }
@@ -1354,7 +1332,7 @@ impl<'a> Runner<'a> {
                     ..goal.clone()
                 };
                 let just: Justification = Box::new(move |thms| eq_mp(&sym(&conv)?, &thms[0]));
-                state.close(goal.id, vec![subgoal], just);
+                state.close(vec![subgoal], just);
             }
             Some(position) => {
                 let old_hyp = goal.hyps[position].1.clone();
@@ -1369,7 +1347,7 @@ impl<'a> Runner<'a> {
                     let converted = eq_mp(&conv, &assume(&old_hyp)?)?;
                     imp_elim(&discharged, &converted)
                 });
-                state.close(goal.id, vec![subgoal], just);
+                state.close(vec![subgoal], just);
             }
         }
         let _ = span;
@@ -1519,7 +1497,7 @@ impl<'a> Runner<'a> {
         for (formula, thm) in &normalized {
             if formula.is_false() {
                 let absurd = false_elim(thm, &target).map_err(kernel(span))?;
-                state.close(goal.id, vec![], Box::new(move |_| Ok(absurd.clone())));
+                state.close(vec![], Box::new(move |_| Ok(absurd.clone())));
                 return Ok(());
             }
         }
@@ -1531,7 +1509,7 @@ impl<'a> Runner<'a> {
                 if other == p {
                     let falsity = imp_elim(neg_thm, pos_thm).map_err(kernel(span))?;
                     let absurd = false_elim(&falsity, &target).map_err(kernel(span))?;
-                    state.close(goal.id, vec![], Box::new(move |_| Ok(absurd.clone())));
+                    state.close(vec![], Box::new(move |_| Ok(absurd.clone())));
                     return Ok(());
                 }
             }
@@ -1582,7 +1560,7 @@ impl<'a> Runner<'a> {
         };
         let just: Justification =
             Box::new(move |thms| or_elim(&excluded_middle(&p)?, &thms[0], &thms[1]));
-        state.close(goal.id, vec![positive, negative], just);
+        state.close(vec![positive, negative], just);
         Ok(())
     }
 
@@ -1609,7 +1587,7 @@ impl<'a> Runner<'a> {
             let negative = false_elim(&thms[0], &target)?;
             or_elim(&excluded_middle(&target)?, &positive, &negative)
         });
-        state.close(goal.id, vec![subgoal], just);
+        state.close(vec![subgoal], just);
         Ok(())
     }
 
@@ -1684,7 +1662,7 @@ impl<'a> Runner<'a> {
             Some(thm) => {
                 let just: Justification =
                     Box::new(move |thms| imp_elim(&imp_intro(&formula, &thms[0])?, &thm));
-                state.close(goal.id, vec![main], just);
+                state.close(vec![main], just);
             }
             None => {
                 let side = Goal {
@@ -1693,7 +1671,7 @@ impl<'a> Runner<'a> {
                 };
                 let just: Justification =
                     Box::new(move |thms| imp_elim(&imp_intro(&formula, &thms[1])?, &thms[0]));
-                state.close(goal.id, vec![side, main], just);
+                state.close(vec![side, main], just);
             }
         }
         Ok(())
@@ -1728,7 +1706,7 @@ impl<'a> Runner<'a> {
             let bridge = trans(&ns, &sym(&nt)?)?;
             eq_mp(&bridge, &thms[0])
         });
-        state.close(goal.id, vec![subgoal], just);
+        state.close(vec![subgoal], just);
         Ok(())
     }
 }
@@ -1948,7 +1926,6 @@ impl<'a> Runner<'a> {
                 .collect();
             vars.extend(arm_vars.iter().cloned());
             subgoals.push(Goal {
-                id: 0,
                 vars,
                 hyps,
                 target: arm_target,
@@ -1984,13 +1961,11 @@ impl<'a> Runner<'a> {
             }
             Ok(current)
         });
-        state.close(goal.id, subgoals, just);
+        state.close(subgoals, just);
 
         // Reintroduce generalized variables and hypotheses in each arm,
         // then run the arm bodies.
-        let arm_ids: Vec<u64> = state.goals.iter().take(arms.len()).map(|g| g.id).collect();
-        for (arm, id) in arms.iter().zip(arm_ids) {
-            let _ = id;
+        for arm in arms {
             for g in &generalized {
                 let name = g.as_free().unwrap().0.to_string();
                 let current = state.current().cloned().expect("goal");
@@ -2068,7 +2043,7 @@ impl<'a> Runner<'a> {
             let ext = hol_kernel::funext(&x, &thms[0])?;
             eq_mp(&sym(&conv)?, &ext)
         });
-        state.close(goal.id, vec![subgoal], just);
+        state.close(vec![subgoal], just);
         Ok(())
     }
 
@@ -2104,20 +2079,16 @@ impl<'a> Runner<'a> {
                 }
                 hol_syntax::CalcProof::Block(body) => {
                     let sub = Goal {
-                        id: 0,
                         vars: goal.vars.clone(),
                         hyps: goal.hyps.clone(),
                         target: claim.clone(),
                     };
                     let mut sub_state = ProofState::new(sub);
                     self.run_block_closing(&mut sub_state, body, "the calc step", step.span)?;
-                    sub_state.finish().map_err(|_| {
+                    sub_state.finish().map_err(|e| {
                         Diagnostic::new(
                             step.span,
-                            format!(
-                                "the kernel rejected the calc step: {}",
-                                sub_state.last_kernel_error.clone().unwrap_or_default()
-                            ),
+                            format!("the kernel rejected the calc step: {e}"),
                         )
                     })?
                 }
@@ -2151,7 +2122,7 @@ impl<'a> Runner<'a> {
             )
         })?;
         let thm = ctx.finalize(&thm, span, "the calc chain")?;
-        state.close(goal.id, vec![], Box::new(move |_| Ok(thm.clone())));
+        state.close(vec![], Box::new(move |_| Ok(thm.clone())));
         Ok(())
     }
 }
@@ -2235,161 +2206,76 @@ fn rewrite_occurrences(
     };
     *subst = first;
     let instantiated = subst.apply_thm(&rule.thm).map_err(kernel(span))?;
-    let (lhs, rhs_term) = instantiated
-        .concl()
-        .dest_eq()
-        .map(|(a, b)| (a.clone(), b.clone()))
-        .expect("equation");
-    if all && rhs_term.count_const_free(&lhs) {
+    let (lhs, rhs_term) = instantiated.concl().dest_eq().expect("equation");
+    if all && subterms(rhs_term).any(|(term, _)| term == *lhs) {
         return Err(Diagnostic::new(
             span,
             format!("`rewrite all` would loop: the replacement `{rhs_term}` contains `{lhs}`"),
         ));
     }
-    let count = count_occurrences(&lhs, t);
-    let conv = if all {
-        rewrite_all(&instantiated, &lhs, t).map_err(kernel(span))?
-    } else {
-        rewrite_first(&instantiated, &lhs, t).map_err(kernel(span))?
+    // Unification fixes one instance. Count just that instance, even when
+    // other subterms would also unify with the original schematic rule.
+    let mut depths = subterms(t).filter_map(|(term, depth)| (term == *lhs).then_some(depth));
+    let Some(depth) = depths.next() else {
+        return Ok((None, 0));
     };
+    let count = 1 + depths.count();
+    let mut done = false;
+    let conv = replace_instances(t, lhs, &instantiated, (!all).then_some(depth), &mut done)
+        .map_err(kernel(span))?;
     Ok((conv, count))
 }
 
-/// Subterms in breadth-first order (shallowest first), which is the
-/// occurrence order students expect: `k` on the right of `f(k) = k`
-/// comes before the `k` buried in `f(k)`.
-fn subterms_breadth_first(t: &Term) -> Vec<Term> {
-    let mut out = Vec::new();
-    let mut frontier = vec![t.clone()];
-    while !frontier.is_empty() {
-        let mut next = Vec::new();
-        for term in &frontier {
-            match term.view() {
-                TermView::App(f, x) => {
-                    next.push(f.clone());
-                    next.push(x.clone());
-                }
-                TermView::Lam(..) => {
-                    let (_, body) = term.open_fresh(&BTreeSet::new()).expect("lambda");
-                    next.push(body);
-                }
-                _ => {}
+/// Shallowest first, with the function before the argument on ties.
+/// The rightmost `k` in `f(k) = k` comes before the one inside `f(k)`.
+fn subterms(t: &Term) -> impl Iterator<Item = (Term, usize)> {
+    let mut queue = VecDeque::from([(t.clone(), 0)]);
+    std::iter::from_fn(move || {
+        let (term, depth) = queue.pop_front()?;
+        match term.view() {
+            TermView::App(f, x) => {
+                queue.push_back((f.clone(), depth + 1));
+                queue.push_back((x.clone(), depth + 1));
             }
-            out.push(term.clone());
+            TermView::Lam(..) => {
+                let (_, body) = term.open_fresh(&BTreeSet::new()).expect("lambda");
+                queue.push_back((body, depth + 1));
+            }
+            _ => {}
         }
-        frontier = next;
-    }
-    out
+        Some((term, depth))
+    })
 }
 
 fn find_first_match(subst: &Subst, rule: &Rule, t: &Term) -> Option<Subst> {
-    for candidate in subterms_breadth_first(t) {
-        if !candidate.is_closed() {
-            continue;
-        }
+    subterms(t).find_map(|(candidate, _)| {
         let mut trial = subst.clone();
-        if trial.unify(&rule.lhs, &candidate) {
-            return Some(trial);
-        }
-    }
-    None
+        trial.unify(&rule.lhs, &candidate).then_some(trial)
+    })
 }
 
-fn count_occurrences(pattern: &Term, t: &Term) -> usize {
-    if t == pattern {
-        return 1;
+/// With a depth, rewrite only the first match at that depth. Without
+/// one, rewrite every match, never descending into a replacement.
+fn replace_instances(
+    t: &Term,
+    lhs: &Term,
+    equation: &Thm,
+    depth: Option<usize>,
+    done: &mut bool,
+) -> hol_kernel::Result<Option<Thm>> {
+    if *done {
+        return Ok(None);
     }
-    match t.view() {
-        TermView::App(f, x) => count_occurrences(pattern, f) + count_occurrences(pattern, x),
-        TermView::Lam(..) => {
-            let (_, body) = t.open_fresh(&BTreeSet::new()).expect("lambda");
-            count_occurrences(pattern, &body)
-        }
-        _ => 0,
-    }
-}
-
-/// `|- t = t'` replacing the shallowest occurrence of the equation's left
-/// side, in the order of `subterms_breadth_first`.
-fn rewrite_first(equation: &Thm, lhs: &Term, t: &Term) -> hol_kernel::Result<Option<Thm>> {
     if t == lhs {
+        *done = depth.is_some();
         return Ok(Some(equation.clone()));
     }
-    let depth_of =
-        |sub: &Term| -> Option<usize> { subterms_breadth_first(sub).iter().position(|s| s == lhs) };
-    match t.view() {
-        TermView::App(f, x) => {
-            let prefer_x = match (depth_of(f), depth_of(x)) {
-                (Some(df), Some(dx)) => dx < df,
-                (None, Some(_)) => true,
-                _ => false,
-            };
-            if prefer_x {
-                if let Some(cx) = rewrite_first(equation, lhs, x)? {
-                    return Ok(Some(hol_kernel::mk_comb(&refl(f)?, &cx)?));
-                }
-            }
-            if let Some(cf) = rewrite_first(equation, lhs, f)? {
-                return Ok(Some(hol_kernel::mk_comb(&cf, &refl(x)?)?));
-            }
-            if let Some(cx) = rewrite_first(equation, lhs, x)? {
-                return Ok(Some(hol_kernel::mk_comb(&refl(f)?, &cx)?));
-            }
-            Ok(None)
-        }
-        TermView::Lam(..) => {
-            let (var, body) = t.open_fresh(&BTreeSet::new()).expect("lambda");
-            match rewrite_first(equation, lhs, &body)? {
-                Some(cb) => Ok(Some(hol_kernel::abs(&var, &cb)?)),
-                None => Ok(None),
-            }
-        }
-        _ => Ok(None),
+    if depth == Some(0) {
+        return Ok(None);
     }
-}
-
-fn rewrite_all(equation: &Thm, lhs: &Term, t: &Term) -> hol_kernel::Result<Option<Thm>> {
-    if t == lhs {
-        return Ok(Some(equation.clone()));
-    }
-    match t.view() {
-        TermView::App(f, x) => {
-            let cf = rewrite_all(equation, lhs, f)?;
-            let cx = rewrite_all(equation, lhs, x)?;
-            match (cf, cx) {
-                (None, None) => Ok(None),
-                (cf, cx) => {
-                    let cf = match cf {
-                        Some(c) => c,
-                        None => refl(f)?,
-                    };
-                    let cx = match cx {
-                        Some(c) => c,
-                        None => refl(x)?,
-                    };
-                    Ok(Some(hol_kernel::mk_comb(&cf, &cx)?))
-                }
-            }
-        }
-        TermView::Lam(..) => {
-            let (var, body) = t.open_fresh(&BTreeSet::new()).expect("lambda");
-            match rewrite_all(equation, lhs, &body)? {
-                Some(cb) => Ok(Some(hol_kernel::abs(&var, &cb)?)),
-                None => Ok(None),
-            }
-        }
-        _ => Ok(None),
-    }
-}
-
-trait ContainsTerm {
-    fn count_const_free(&self, pattern: &Term) -> bool;
-}
-
-impl ContainsTerm for Term {
-    fn count_const_free(&self, pattern: &Term) -> bool {
-        count_occurrences(pattern, self) > 0
-    }
+    crate::conv::rewrite_children(t, |child| {
+        replace_instances(child, lhs, equation, depth.map(|d| d - 1), done)
+    })
 }
 
 /// Beta-normalizes a goal's statement for display.

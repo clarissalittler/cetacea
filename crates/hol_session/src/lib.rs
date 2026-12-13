@@ -2,6 +2,7 @@
 //! status, diagnostics, course policies, and goal lookup at a cursor.
 //! The CLI and the Wasm binding are thin wrappers over this crate.
 
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 
 pub mod analysis;
@@ -21,7 +22,7 @@ pub use policy::{Course, Policy, ResolvedSection, Section};
 use hol_elab::{
     elab_command, elab_theorem_header, print_term, Diagnostic, Env, Status, TheoremInfo,
 };
-use hol_kernel::{sorry, Name};
+use hol_kernel::{sorry, Name, Term};
 use hol_syntax::{parse_file, Command, Mode, Span, Tier};
 use hol_tactics::{prove, DerivationStep, Goal, StepRecord};
 use serde::Serialize;
@@ -30,6 +31,11 @@ use serde::Serialize;
 /// one for the browser and tests.
 pub trait FileSystem {
     fn read_file(&self, path: &str) -> Option<String>;
+
+    /// Only an immutable library can reuse imports across checks.
+    fn frozen_library(&self) -> Option<&FrozenLibrary> {
+        None
+    }
 }
 
 pub struct RealFs;
@@ -57,6 +63,42 @@ impl FileSystem for VirtualFs {
     }
 }
 
+/// An immutable set of files with room for the last checked import prefix.
+/// Owning the files keeps the cache valid even for transitive imports.
+pub struct FrozenLibrary {
+    fs: VirtualFs,
+    cache: RefCell<Option<CheckedImports>>,
+}
+
+impl VirtualFs {
+    pub fn freeze(self) -> FrozenLibrary {
+        FrozenLibrary {
+            fs: self,
+            cache: RefCell::default(),
+        }
+    }
+}
+
+impl FileSystem for FrozenLibrary {
+    fn read_file(&self, path: &str) -> Option<String> {
+        self.fs.read_file(path)
+    }
+
+    fn frozen_library(&self) -> Option<&FrozenLibrary> {
+        Some(self)
+    }
+}
+
+struct CheckedImports {
+    path: Option<String>,
+    std_dir: Option<String>,
+    tier: Tier,
+    prefix: Vec<Command>,
+    env: Env,
+    loaded: BTreeSet<String>,
+    decls: Vec<Decl>,
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct Options {
     /// Overrides the tier when the file has no `logic` line.
@@ -65,6 +107,39 @@ pub struct Options {
     /// Directory that replaces `std/` in import paths during the
     /// transition from the old standard library.
     pub std_dir: Option<String>,
+}
+
+impl Options {
+    /// Resolve the course baseline, explicit flags, optional policy, then
+    /// assignment restrictions in the same order for the CLI and browser.
+    pub fn resolve(
+        mut self,
+        course: Option<&Course>,
+        section: Option<&str>,
+        extra: Option<&Policy>,
+        manifest: Option<&Manifest>,
+    ) -> Result<Self, String> {
+        if let Some(id) = section {
+            let course = course
+                .ok_or_else(|| format!("the section `{id}` was requested without a course"))?;
+            let section = course.resolve(id)?;
+            self.tier = section.tier.as_deref().and_then(Tier::parse).or(self.tier);
+            let mut policy = section.policy;
+            policy.restrict_with(&self.policy);
+            // The CLI's explicit advisory flag can relax a section, but
+            // subsequent restrictions still apply.
+            policy.advisory |= self.policy.advisory;
+            self.policy = policy;
+        }
+        if let Some(extra) = extra {
+            self.policy.restrict_with(extra);
+        }
+        if let Some(manifest) = manifest {
+            self.tier = manifest.tier.as_deref().and_then(Tier::parse).or(self.tier);
+            self.policy.restrict_with(&manifest.policy);
+        }
+        Ok(self)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -190,7 +265,7 @@ impl Decl {
 pub struct JsonReport<'a> {
     pub declarations: &'a [Decl],
     pub diagnostics: &'a [Diag],
-    pub policy: Policy,
+    pub policy: &'a Policy,
     pub violations: &'a [String],
     pub ok: bool,
 }
@@ -204,6 +279,7 @@ pub struct GoalView {
 }
 
 pub struct CheckResult {
+    pub policy: Policy,
     /// Import paths written in the root file, in order.
     pub root_imports: Vec<String>,
     pub decls: Vec<Decl>,
@@ -233,14 +309,17 @@ impl CheckResult {
     }
 
     pub fn to_json(&self) -> String {
-        serde_json::to_string(&JsonReport {
+        serde_json::to_string(&self.report()).expect("serializable")
+    }
+
+    pub fn report(&self) -> JsonReport<'_> {
+        JsonReport {
             declarations: &self.decls,
             diagnostics: &self.diagnostics,
-            policy: Policy::default(),
+            policy: &self.policy,
             violations: &self.violations,
             ok: self.ok(),
-        })
-        .expect("serializable")
+        }
     }
 
     pub fn render_goal(&self, goal: &Goal) -> GoalView {
@@ -265,22 +344,29 @@ impl CheckResult {
     /// The goals after the last tactic at or before `line` inside the
     /// theorem containing that line.
     pub fn goals_at(&self, line: u32) -> Option<(String, Vec<GoalView>)> {
-        for (name, (span, steps)) in &self.steps {
-            if line < span.line || line > span.end_line {
-                continue;
-            }
-            let mut goals: Option<&Vec<Goal>> = steps.first().map(|s| &s.before);
-            for step in steps {
-                if step.span.line <= line {
-                    goals = Some(&step.after);
-                }
-            }
-            let goals = goals
-                .map(|gs| gs.iter().map(|g| self.render_goal(g)).collect())
-                .unwrap_or_default();
-            return Some((name.clone(), goals));
+        let (name, goals, _) = self.cursor(line)?;
+        Some((
+            name.to_owned(),
+            goals.iter().map(|g| self.render_goal(g)).collect(),
+        ))
+    }
+
+    /// Borrow the goals and insertion indentation directly from the execution
+    /// trace. A block's record follows its children, so only use its after-state
+    /// once the cursor reaches the end of the block.
+    fn cursor(&self, line: u32) -> Option<(&str, &[Goal], usize)> {
+        let (name, (_, steps)) = self
+            .steps
+            .iter()
+            .find(|(_, (span, _))| (span.line..=span.end_line).contains(&line))?;
+        if let Some(step) = steps.iter().rfind(|step| step.span.end_line <= line) {
+            return Some((name, &step.after, step.span.col.saturating_sub(1) as usize));
         }
-        None
+        let initial = steps
+            .iter()
+            .min_by_key(|s| s.span.line)
+            .map_or(&[][..], |step| step.before.as_slice());
+        Some((name, initial, 2))
     }
 }
 
@@ -321,6 +407,7 @@ fn directory_of(path: &str) -> String {
 
 pub struct Session<'f> {
     fs: &'f dyn FileSystem,
+    library: Option<&'f FrozenLibrary>,
     opts: Options,
     env: Env,
     loaded: BTreeSet<String>,
@@ -336,8 +423,9 @@ pub struct Session<'f> {
 
 impl<'f> Session<'f> {
     pub fn new(fs: &'f dyn FileSystem, opts: Options) -> Session<'f> {
-        let env = prelude::base_env();
-        Session::with_env(fs, opts, env)
+        let mut session = Session::with_env(fs, opts, prelude::base_env());
+        session.library = fs.frozen_library();
+        session
     }
 
     /// A session over a given environment (used while building the
@@ -348,6 +436,7 @@ impl<'f> Session<'f> {
         }
         Session {
             fs,
+            library: None,
             opts,
             env,
             loaded: BTreeSet::new(),
@@ -374,83 +463,9 @@ impl<'f> Session<'f> {
                 Diagnostic::new(error.span, error.message.clone()),
             ));
         }
-        // Leading imports are memoized per thread: the environment after
-        // loading the same library files is reused, which keeps re-checks
-        // (live editing, speculative hints) fast. A `logic` or `mode`
-        // line may come before or between them. An import is checked in
-        // its own fixed tier and mode and leaves the root's alone, so the
-        // imports can be loaded (or taken from the cache) first and the
-        // directives applied afterwards without changing the result.
-        let start = parsed
-            .file
-            .commands
-            .iter()
-            .take_while(|c| {
-                matches!(
-                    c,
-                    Command::Import { .. } | Command::Logic(..) | Command::Mode(..)
-                )
-            })
-            .count();
-        let (imports, directives): (Vec<&Command>, Vec<&Command>) = parsed.file.commands[..start]
-            .iter()
-            .partition(|c| matches!(c, Command::Import { .. }));
-        let mut cache_key = String::new();
-        let mut cacheable = !imports.is_empty();
-        for command in &imports {
-            let Command::Import {
-                path: import,
-                alias,
-                ..
-            } = command
-            else {
-                unreachable!();
-            };
-            match self.resolve_import(path, import) {
-                Some((resolved, content)) => {
-                    cache_key.push_str(&format!(
-                        "{resolved}@{}:{}|",
-                        content.len(),
-                        alias.as_ref().map(|a| a.name.as_str()).unwrap_or("")
-                    ));
-                    cache_key.push_str(&hash_hex(&content));
-                    cache_key.push(';');
-                }
-                None => cacheable = false,
-            }
-        }
-        // The cached environment remembers the tier and mode of the
-        // session that stored it; this session keeps its own.
-        let (root_tier, root_mode) = (self.env.tier, self.env.mode);
-        let cached = if cacheable {
-            IMPORT_CACHE.with(|cell| cell.borrow().get(&cache_key).cloned())
-        } else {
-            None
-        };
-        if let Some((env, loaded, decls)) = cached {
-            self.env = env;
-            self.loaded.extend(loaded);
-            self.decls.extend(decls);
-        } else {
-            let before = self.diagnostics.len();
-            for command in &imports {
-                self.check_commands(path, std::slice::from_ref(*command), false);
-            }
-            if cacheable && self.diagnostics.len() == before {
-                IMPORT_CACHE.with(|cell| {
-                    cell.borrow_mut().insert(
-                        cache_key,
-                        (self.env.clone(), self.loaded.clone(), self.decls.clone()),
-                    );
-                });
-            }
-        }
-        self.env.tier = root_tier;
-        self.env.mode = root_mode;
-        for command in &directives {
-            self.check_commands(path, std::slice::from_ref(*command), false);
-        }
-        self.check_commands(path, &parsed.file.commands[start..], false);
+        let commands = &parsed.file.commands;
+        let start = self.check_imports(path, commands);
+        self.check_commands(path, &commands[start..], false);
         let violations = self.policy_violations();
         let root_imports = parsed
             .file
@@ -462,6 +477,7 @@ impl<'f> Session<'f> {
             })
             .collect();
         CheckResult {
+            policy: self.opts.policy,
             root_imports,
             decls: self.decls,
             diagnostics: self.diagnostics,
@@ -476,6 +492,57 @@ impl<'f> Session<'f> {
             derivations: self.derivations,
             root_path: path.map(str::to_string),
         }
+    }
+
+    /// Check a leading block of imports and logic directives in source order.
+    /// Custom starting environments and mutable files always use the ordinary
+    /// command loop. Policies apply only to the root declarations that follow.
+    fn check_imports(&mut self, path: Option<&str>, commands: &[Command]) -> usize {
+        let Some(library) = self.library else {
+            return 0;
+        };
+        let count = commands
+            .iter()
+            .take_while(|cmd| {
+                matches!(
+                    cmd,
+                    Command::Import { .. } | Command::Logic(..) | Command::Mode(..)
+                )
+            })
+            .count();
+        let prefix = &commands[..count];
+        if !prefix
+            .iter()
+            .any(|cmd| matches!(cmd, Command::Import { .. }))
+        {
+            return 0;
+        }
+        let tier = self.env.tier;
+        if let Some(hit) = library.cache.borrow().as_ref().filter(|prev| {
+            prev.path.as_deref() == path
+                && prev.std_dir == self.opts.std_dir
+                && prev.tier == tier
+                && prev.prefix == prefix
+        }) {
+            self.env = hit.env.clone();
+            self.loaded = hit.loaded.clone();
+            self.decls = hit.decls.clone();
+            return count;
+        }
+        let before = self.diagnostics.len();
+        self.check_commands(path, prefix, false);
+        if self.diagnostics.len() == before {
+            library.cache.replace(Some(CheckedImports {
+                path: path.map(str::to_owned),
+                std_dir: self.opts.std_dir.clone(),
+                tier,
+                prefix: prefix.to_vec(),
+                env: self.env.clone(),
+                loaded: self.loaded.clone(),
+                decls: self.decls.clone(),
+            }));
+        }
+        count
     }
 
     fn policy_violations(&self) -> Vec<String> {
@@ -576,11 +643,11 @@ impl<'f> Session<'f> {
         &mut self,
         path: Option<&str>,
         theorem: &str,
-        proof: &[hol_syntax::Tactic],
+        tactics: &[(&str, Span)],
         uses: &[hol_tactics::TheoremUse],
     ) -> BTreeSet<u32> {
         let mut refused_lines = BTreeSet::new();
-        let policy = self.opts.policy.clone();
+        let policy = &self.opts.policy;
         let severity = if policy.advisory {
             Severity::Warning
         } else {
@@ -588,7 +655,7 @@ impl<'f> Session<'f> {
         };
         let label = policy.source_label();
         let mut reported = BTreeSet::new();
-        for (tactic, span) in policy::tactic_uses(proof) {
+        for &(tactic, span) in tactics {
             let Some(problem) = policy.tactic_problem(tactic) else {
                 continue;
             };
@@ -684,25 +751,7 @@ impl<'f> Session<'f> {
                 } => {
                     self.import(path, import, alias.as_ref().map(|a| a.name.clone()), *span);
                 }
-                Command::Theorem {
-                    name,
-                    params,
-                    statement,
-                    proof,
-                    span,
-                    header_span,
-                } => {
-                    self.theorem(
-                        path,
-                        name,
-                        params,
-                        statement,
-                        proof,
-                        *span,
-                        *header_span,
-                        importing,
-                    );
-                }
+                Command::Theorem { .. } => self.theorem(path, command, importing),
                 other => match elab_command(&mut self.env, other) {
                     Ok(names) => {
                         for declared in names {
@@ -784,19 +833,20 @@ impl<'f> Session<'f> {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
-    fn theorem(
-        &mut self,
-        path: Option<&str>,
-        name: &hol_syntax::Ident,
-        params: &[hol_syntax::Param],
-        statement: &hol_syntax::Expr,
-        proof: &[hol_syntax::Tactic],
-        span: Span,
-        header_span: Span,
-        importing: bool,
-    ) {
-        let header = match elab_theorem_header(&self.env, name, params, statement, header_span) {
+    fn theorem(&mut self, path: Option<&str>, command: &Command, importing: bool) {
+        let Command::Theorem {
+            name,
+            params,
+            statement,
+            proof,
+            span,
+            header_span,
+        } = command
+        else {
+            unreachable!()
+        };
+        let span = *span;
+        let header = match elab_theorem_header(&self.env, name, params, statement, *header_span) {
             Ok(header) => header,
             Err(diag) => {
                 self.diagnostics
@@ -815,181 +865,139 @@ impl<'f> Session<'f> {
             .collect::<BTreeSet<_>>()
             .into_iter()
             .collect();
+        let tactics = policy::tactic_uses(proof);
         let refused_lines = if importing {
             BTreeSet::new()
         } else {
-            self.enforce_uses(path, &name.name, proof, &uses)
+            self.enforce_uses(path, &name.name, &tactics, &uses)
         };
-        match proved {
-            Ok(outcome) => {
-                for note in outcome.notes {
-                    if refused_lines.contains(&note.span.line) {
-                        continue;
-                    }
-                    self.diagnostics
-                        .push(Diag::from_diagnostic(Severity::Warning, path, note));
-                }
-                let tags = outcome.thm.tags().clone();
-                let status = if tags.sorry {
-                    Status::Incomplete
-                } else {
-                    Status::Accepted
-                };
-                self.env.add_theorem(TheoremInfo {
-                    name: header.name.clone(),
-                    params: header.params.clone(),
-                    statement: header.statement.clone(),
-                    thm: outcome.thm,
-                    status,
-                    is_imported: importing,
-                    span: Some(span),
-                });
-                self.env.note_declaration(header.name.clone());
-                if !importing {
-                    self.locate_tags(path, &name.name, &outcome.derivation);
-                    self.steps
-                        .insert(header.name.to_string(), (span, outcome.steps));
-                    self.derivations
-                        .insert(header.name.to_string(), outcome.derivation);
-                }
-                self.decls.push(Decl {
-                    name: header.name.to_string(),
-                    kind: "theorem".to_string(),
-                    status: if tags.sorry {
-                        DeclStatus::Incomplete
-                    } else {
-                        DeclStatus::Accepted
-                    },
-                    mode: if tags.classical {
-                        "classical"
-                    } else {
-                        "constructive"
-                    }
-                    .to_string(),
-                    axioms: tags.axioms.iter().map(|a| a.to_string()).collect(),
-                    uses_sorry: tags.sorry,
-                    datatypes: tags.datatypes.iter().map(|d| d.to_string()).collect(),
-                    is_imported: importing,
-                    line: span.line,
-                    statement: statement_text,
-                    tactics: tactic_names(proof),
-                    theorems: cited.clone(),
-                });
-            }
+        let (thm, steps, notes, derivation) = match proved {
+            Ok(outcome) => (
+                outcome.thm,
+                outcome.steps,
+                outcome.notes,
+                Some(outcome.derivation),
+            ),
             Err(failure) => {
                 let mut diag = failure.diagnostic;
                 diag.message = format!("theorem `{}` failed: {}", name.name, diag.message);
-                if let Some(model) = fol::propositional_countermodel(&self.env, &header.statement) {
-                    diag = diag.note(format!(
-                        "the statement is not a tautology: {}. No proof can close it; check the statement itself.",
-                        model.clause()
-                    ));
-                } else if let Some(model) =
-                    fol::first_order_countermodel(&self.env, &header.statement)
+                if let Some(note) =
+                    counterexample(&self.env, &header.statement, failure.goal.as_ref())
                 {
-                    diag = diag.note(format!(
-                        "the first-order statement is false in this finite world: {}. No proof can close it; check the statement itself.",
-                        model.describe()
-                    ));
-                } else if let Some(model) =
-                    arith::arithmetic_countermodel(&self.env, &header.statement)
-                {
-                    diag = diag.note(format!(
-                        "the statement is false when {model}. No proof can close it; check the statement itself."
-                    ));
-                } else if let Some(goal) = &failure.goal {
-                    let hyps = goal.hyp_formulas();
-                    let mut formula = goal.target.clone();
-                    for hyp in hyps.iter().rev() {
-                        if let Ok(next) = hol_kernel::Term::imp(hyp, &formula) {
-                            formula = next;
-                        }
-                    }
-                    if let Some(model) = fol::propositional_countermodel(&self.env, &formula) {
-                        diag = diag.note(format!(
-                            "the open goal does not follow from the current hypotheses: {}. Reconsider the earlier proof steps.",
-                            model.clause()
-                        ));
-                    } else if let Some(model) = fol::first_order_countermodel(&self.env, &formula) {
-                        diag = diag.note(format!(
-                            "the open goal does not follow from the current hypotheses in this finite world: {}. Reconsider the earlier proof steps.",
-                            model.describe()
-                        ));
-                    } else {
-                        if let Some(model) = arith::arithmetic_countermodel(&self.env, &formula) {
-                            diag = diag.note(format!(
-                                "the open goal does not follow from the current hypotheses: it is false when {model}. Reconsider the earlier proof steps."
-                            ));
-                        }
-                    }
+                    diag = diag.note(note);
                 }
                 self.diagnostics
                     .push(Diag::from_diagnostic(Severity::Error, path, diag));
-                for note in failure.notes {
-                    if refused_lines.contains(&note.span.line) {
-                        continue;
-                    }
-                    self.diagnostics
-                        .push(Diag::from_diagnostic(Severity::Warning, path, note));
-                }
-                if !importing {
-                    self.steps
-                        .insert(header.name.to_string(), (span, failure.steps));
-                }
-                // Retain the statement with a hole so later theorems can
-                // still be checked; anything depending on it is incomplete.
-                if let Ok(thm) = sorry(&header.statement) {
-                    self.env.add_theorem(TheoremInfo {
-                        name: header.name.clone(),
-                        params: header.params.clone(),
-                        statement: header.statement.clone(),
-                        thm,
-                        status: Status::Incomplete,
-                        is_imported: importing,
-                        span: Some(span),
-                    });
-                }
-                self.decls.push(Decl {
-                    name: header.name.to_string(),
-                    kind: "theorem".to_string(),
-                    status: DeclStatus::Failed,
-                    mode: "constructive".to_string(),
-                    axioms: vec![],
-                    uses_sorry: true,
-                    datatypes: vec![],
-                    is_imported: importing,
-                    line: span.line,
-                    statement: statement_text,
-                    tactics: tactic_names(proof),
-                    theorems: cited.clone(),
-                });
+                // A failed proof leaves a hole so later proofs can still be
+                // checked. The kernel propagates the hole to every dependent.
+                let hole = sorry(&header.statement).expect("elaborated theorem is a proposition");
+                (hole, failure.steps, failure.notes, None)
             }
+        };
+        for note in notes {
+            if !refused_lines.contains(&note.span.line) {
+                self.diagnostics
+                    .push(Diag::from_diagnostic(Severity::Warning, path, note));
+            }
+        }
+        let tags = thm.tags();
+        let status = if derivation.is_none() {
+            DeclStatus::Failed
+        } else if tags.sorry {
+            DeclStatus::Incomplete
+        } else {
+            DeclStatus::Accepted
+        };
+        let full_name = header.name.to_string();
+        if !importing {
+            self.steps.insert(full_name.clone(), (span, steps));
+            if let Some(derivation) = derivation {
+                self.locate_tags(path, &name.name, &derivation);
+                self.derivations.insert(full_name.clone(), derivation);
+            }
+        }
+        self.decls.push(Decl {
+            name: full_name,
+            kind: "theorem".to_string(),
+            status,
+            mode: if tags.classical {
+                "classical"
+            } else {
+                "constructive"
+            }
+            .to_string(),
+            axioms: tags.axioms.iter().map(ToString::to_string).collect(),
+            uses_sorry: tags.sorry,
+            datatypes: tags.datatypes.iter().map(ToString::to_string).collect(),
+            is_imported: importing,
+            line: span.line,
+            statement: statement_text,
+            tactics: distinct_tactics(tactics),
+            theorems: cited,
+        });
+        self.env.add_theorem(TheoremInfo {
+            name: header.name.clone(),
+            params: header.params,
+            statement: header.statement,
+            status: if tags.sorry {
+                Status::Incomplete
+            } else {
+                Status::Accepted
+            },
+            thm,
+            is_imported: importing,
+            span: Some(span),
+        });
+        if status != DeclStatus::Failed {
+            self.env.note_declaration(header.name);
         }
     }
 }
 
+/// Refuting the statement takes precedence over refuting one open goal.
+/// A bad tactic can leave an impossible goal even for a valid theorem.
+fn counterexample(env: &Env, statement: &Term, goal: Option<&Goal>) -> Option<String> {
+    if let Some(model) = fol::propositional_countermodel(env, statement) {
+        return Some(format!(
+            "the statement is not a tautology: {}. No proof can close it; check the statement itself.",
+            model.clause()
+        ));
+    }
+    if let Some(model) = fol::first_order_countermodel(env, statement) {
+        return Some(format!(
+            "the first-order statement is false in this finite world: {}. No proof can close it; check the statement itself.",
+            model.describe()
+        ));
+    }
+    if let Some(model) = arith::arithmetic_countermodel(env, statement) {
+        return Some(format!(
+            "the statement is false when {model}. No proof can close it; check the statement itself."
+        ));
+    }
+    let goal = goal?;
+    let formula = Term::imps(&goal.hyp_formulas(), &goal.target).ok()?;
+    let reason = if let Some(model) = fol::propositional_countermodel(env, &formula) {
+        format!(": {}", model.clause())
+    } else if let Some(model) = fol::first_order_countermodel(env, &formula) {
+        format!(" in this finite world: {}", model.describe())
+    } else {
+        let model = arith::arithmetic_countermodel(env, &formula)?;
+        format!(": it is false when {model}")
+    };
+    Some(format!("the open goal does not follow from the current hypotheses{reason}. Reconsider the earlier proof steps."))
+}
+
 /// Distinct tactic names used in a script, including nested blocks.
 pub fn tactic_names(tactics: &[hol_syntax::Tactic]) -> Vec<String> {
-    policy::tactic_uses(tactics)
-        .into_iter()
+    distinct_tactics(policy::tactic_uses(tactics))
+}
+
+fn distinct_tactics(uses: Vec<(&str, Span)>) -> Vec<String> {
+    uses.into_iter()
         .map(|(name, _)| name.to_string())
         .collect::<BTreeSet<_>>()
         .into_iter()
         .collect()
-}
-
-type ImportCacheEntry = (Env, BTreeSet<String>, Vec<Decl>);
-
-thread_local! {
-    static IMPORT_CACHE: std::cell::RefCell<BTreeMap<String, ImportCacheEntry>> =
-        const { std::cell::RefCell::new(BTreeMap::new()) };
-}
-
-fn hash_hex(text: &str) -> String {
-    use std::hash::{Hash, Hasher};
-    let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    text.hash(&mut hasher);
-    format!("{:016x}", hasher.finish())
 }
 
 /// Convenience: check a root file from the real file system.

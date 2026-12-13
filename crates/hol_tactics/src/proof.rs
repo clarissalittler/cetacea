@@ -3,9 +3,9 @@
 //! A goal is a context (eigenvariables and named hypotheses) and a
 //! target. A tactic replaces the current goal by subgoals together with a
 //! justification: a function from the subgoals' theorems to the goal's
-//! theorem. The proof state keeps the tree of justifications and the
-//! list of open goals; finishing the tree runs every justification
-//! through the kernel.
+//! theorem. The proof state stores justifications in preorder alongside
+//! the open goals. Finishing the proof runs every justification through
+//! the kernel, children first.
 
 use std::collections::BTreeSet;
 
@@ -14,7 +14,6 @@ use hol_syntax::Span;
 
 #[derive(Clone, Debug)]
 pub struct Goal {
-    pub id: u64,
     /// Eigenvariables introduced so far, in order.
     pub vars: Vec<Term>,
     /// Named hypotheses, in order of introduction.
@@ -66,14 +65,13 @@ impl Goal {
 
 pub type Justification = Box<dyn Fn(&[Thm]) -> hol_kernel::Result<Thm>>;
 
-enum Node {
-    Open(u64),
-    Closed {
-        just: Justification,
-        children: Vec<Node>,
-        /// The tactic that closed this goal.
-        span: Span,
-    },
+// Tactics always work on the first open goal, replacing it by its
+// children in order. That gives us the proof tree in preorder, so each
+// justification only needs to remember how many subproofs follow it.
+struct Node {
+    just: Justification,
+    children: usize,
+    span: Span,
 }
 
 /// What the kernel did on behalf of one tactic: the primitive rules it
@@ -113,73 +111,37 @@ fn tags_minus(all: &Tags, known: &Tags) -> Tags {
     }
 }
 
-enum FinishError {
-    Open(u64),
-    Kernel(String),
-}
-
-fn finish_node(node: &Node, trace: &mut Option<Vec<DerivationStep>>) -> Result<Thm, FinishError> {
-    match node {
-        Node::Open(id) => Err(FinishError::Open(*id)),
-        Node::Closed {
-            just,
-            children,
-            span,
-        } => {
-            let thms = children
-                .iter()
-                .map(|child| finish_node(child, trace))
-                .collect::<Result<Vec<_>, FinishError>>()?;
-            let Some(steps) = trace else {
-                return just(&thms).map_err(|e| FinishError::Kernel(e.to_string()));
-            };
-            let enclosing = hol_kernel::record::start();
-            let result = just(&thms);
-            let rules = hol_kernel::record::finish(enclosing);
-            let thm = result.map_err(|e| FinishError::Kernel(e.to_string()))?;
-            let known = thms
-                .iter()
-                .fold(Tags::none(), |acc, child| acc.union(child.tags()));
-            steps.push(DerivationStep {
-                span: *span,
-                rules,
-                concl: Some(thm.concl().clone()),
-                introduced: tags_minus(thm.tags(), &known),
-            });
-            Ok(thm)
-        }
-    }
-}
-
-/// Replaces the open leaf `id` by `replacement`. Returns the replacement
-/// back when the leaf was not found under `node`.
-fn replace_in(node: &mut Node, id: u64, replacement: Node) -> Option<Node> {
-    match node {
-        Node::Open(open) if *open == id => {
-            *node = replacement;
-            None
-        }
-        Node::Open(_) => Some(replacement),
-        Node::Closed { children, .. } => {
-            let mut pending = Some(replacement);
-            for child in children.iter_mut() {
-                let Some(current) = pending.take() else {
-                    break;
-                };
-                pending = replace_in(child, id, current);
-            }
-            pending
-        }
-    }
+fn finish_node(
+    nodes: &mut std::slice::Iter<'_, Node>,
+    trace: &mut Option<Vec<DerivationStep>>,
+) -> hol_kernel::Result<Thm> {
+    let node = nodes.next().expect("each goal was closed");
+    let thms = (0..node.children)
+        .map(|_| finish_node(nodes, trace))
+        .collect::<hol_kernel::Result<Vec<_>>>()?;
+    let Some(steps) = trace else {
+        return (node.just)(&thms);
+    };
+    let enclosing = hol_kernel::record::start();
+    let result = (node.just)(&thms);
+    let rules = hol_kernel::record::finish(enclosing);
+    let thm = result?;
+    let known = thms
+        .iter()
+        .fold(Tags::none(), |acc, child| acc.union(child.tags()));
+    steps.push(DerivationStep {
+        span: node.span,
+        rules,
+        concl: Some(thm.concl().clone()),
+        introduced: tags_minus(thm.tags(), &known),
+    });
+    Ok(thm)
 }
 
 pub struct ProofState {
-    root: Node,
+    nodes: Vec<Node>,
     /// Open goals, current goal first.
-    pub goals: Vec<Goal>,
-    next_id: u64,
-    /// The last kernel error from a justification, for diagnostics.
-    pub last_kernel_error: Option<String>,
+    goals: Vec<Goal>,
     /// The tactic currently running; nodes closed now belong to it.
     pub at: Span,
     /// Whether to record what the kernel does. Off for imported files,
@@ -191,13 +153,10 @@ pub struct ProofState {
 }
 
 impl ProofState {
-    pub fn new(mut goal: Goal) -> ProofState {
-        goal.id = 1;
+    pub fn new(goal: Goal) -> ProofState {
         ProofState {
-            root: Node::Open(1),
+            nodes: Vec::new(),
             goals: vec![goal],
-            next_id: 2,
-            last_kernel_error: None,
             at: Span::default(),
             recording: true,
             derivation: Vec::new(),
@@ -212,46 +171,30 @@ impl ProofState {
         self.goals.len()
     }
 
-    pub fn is_open(&self, id: u64) -> bool {
-        self.goals.iter().any(|g| g.id == id)
+    pub fn goals(&self) -> &[Goal] {
+        &self.goals
     }
 
-    /// Closes goal `id` with subgoals and a justification. Subgoals take
-    /// the goal's place at the front of the open list.
-    pub fn close(&mut self, id: u64, mut subgoals: Vec<Goal>, just: Justification) {
-        for goal in subgoals.iter_mut() {
-            goal.id = self.next_id;
-            self.next_id += 1;
-        }
-        let children = subgoals.iter().map(|g| Node::Open(g.id)).collect();
-        let replacement = Node::Closed {
+    /// Replace the current goal with its subgoals in proof order.
+    pub fn close(&mut self, subgoals: Vec<Goal>, just: Justification) {
+        self.nodes.push(Node {
             just,
-            children,
+            children: subgoals.len(),
             span: self.at,
-        };
-        let leftover = replace_in(&mut self.root, id, replacement);
-        debug_assert!(leftover.is_none(), "closed a goal that was not open");
-        let position = self.goals.iter().position(|g| g.id == id).unwrap_or(0);
-        self.goals.remove(position);
-        for (offset, goal) in subgoals.into_iter().enumerate() {
-            self.goals.insert(position + offset, goal);
-        }
+        });
+        self.goals.splice(..1, subgoals);
     }
 
-    /// Runs every justification. Errors with the id of an open goal, or
-    /// with `None` after recording a kernel error.
-    pub fn finish(&mut self) -> Result<Thm, Option<u64>> {
-        let mut trace = self.recording.then(Vec::new);
-        match finish_node(&self.root, &mut trace) {
-            Ok(thm) => {
-                self.derivation = trace.unwrap_or_default();
-                Ok(thm)
-            }
-            Err(FinishError::Open(id)) => Err(Some(id)),
-            Err(FinishError::Kernel(message)) => {
-                self.last_kernel_error = Some(message);
-                Err(None)
-            }
+    /// Run each justification once its children have been proved.
+    pub fn finish(&mut self) -> Result<Thm, String> {
+        if !self.goals.is_empty() {
+            return Err("the proof still has open goals".to_string());
         }
+        let mut trace = self.recording.then(Vec::new);
+        let mut nodes = self.nodes.iter();
+        let thm = finish_node(&mut nodes, &mut trace).map_err(|e| e.to_string())?;
+        debug_assert!(nodes.next().is_none());
+        self.derivation = trace.unwrap_or_default();
+        Ok(thm)
     }
 }

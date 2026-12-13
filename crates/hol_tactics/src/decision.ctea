@@ -1,0 +1,172 @@
+logic hol
+
+-- Constructive truth-table rules for decide. Each proof stands alone.
+-- Keep them out of ordinary simp, which preserves the logical structure.
+
+theorem and_true_left : forall P : Prop, True /\ P <-> P := by
+  intro P
+  split
+  intro h
+  exact h.right
+  intro h
+  split
+  trivial
+  exact h
+
+theorem and_true_right : forall P : Prop, P /\ True <-> P := by
+  intro P
+  split
+  intro h
+  exact h.left
+  intro h
+  split
+  exact h
+  trivial
+
+theorem and_false_left : forall P : Prop, False /\ P <-> False := by
+  intro P
+  split
+  intro h
+  exact h.left
+  intro h
+  contradiction
+
+theorem and_false_right : forall P : Prop, P /\ False <-> False := by
+  intro P
+  split
+  intro h
+  exact h.right
+  intro h
+  contradiction
+
+theorem or_false_left : forall P : Prop, False \/ P <-> P := by
+  intro P
+  split
+  intro h
+  cases h with
+  | left hf =>
+      contradiction
+  | right hp =>
+      exact hp
+  intro h
+  right
+  exact h
+
+theorem or_false_right : forall P : Prop, P \/ False <-> P := by
+  intro P
+  split
+  intro h
+  cases h with
+  | left hp =>
+      exact hp
+  | right hf =>
+      contradiction
+  intro h
+  left
+  exact h
+
+theorem or_true_left : forall P : Prop, True \/ P <-> True := by
+  intro P
+  split
+  intro h
+  trivial
+  intro h
+  left
+  trivial
+
+theorem or_true_right : forall P : Prop, P \/ True <-> True := by
+  intro P
+  split
+  intro h
+  trivial
+  intro h
+  right
+  trivial
+
+theorem imp_true_left : forall P : Prop, (True -> P) <-> P := by
+  intro P
+  split
+  intro h
+  apply h
+  trivial
+  intro hp ht
+  exact hp
+
+theorem imp_true_right : forall P : Prop, (P -> True) <-> True := by
+  intro P
+  split
+  intro h
+  trivial
+  intro ht hp
+  trivial
+
+theorem imp_false_left : forall P : Prop, (False -> P) <-> True := by
+  intro P
+  split
+  intro h
+  trivial
+  intro ht hf
+  contradiction
+
+theorem not_true : not True <-> False := by
+  split
+  intro h
+  apply h
+  trivial
+  intro hf
+  contradiction
+
+theorem not_false : not False <-> True := by
+  split
+  intro h
+  trivial
+  intro ht hf
+  exact hf
+
+theorem iff_true_left : forall P : Prop, (True <-> P) <-> P := by
+  intro P
+  split
+  intro h
+  apply h.left
+  trivial
+  intro hp
+  split
+  intro ht
+  exact hp
+  intro h
+  trivial
+
+theorem iff_true_right : forall P : Prop, (P <-> True) <-> P := by
+  intro P
+  split
+  intro h
+  apply h.right
+  trivial
+  intro hp
+  split
+  intro h
+  trivial
+  intro ht
+  exact hp
+
+theorem iff_false_left : forall P : Prop, (False <-> P) <-> not P := by
+  intro P
+  split
+  intro h
+  exact h.right
+  intro hn
+  split
+  intro hf
+  contradiction
+  exact hn
+
+theorem iff_false_right : forall P : Prop, (P <-> False) <-> not P := by
+  intro P
+  split
+  intro h
+  exact h.left
+  intro hn
+  split
+  exact hn
+  intro hf
+  contradiction

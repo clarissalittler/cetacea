@@ -44,57 +44,28 @@ impl RequestOptions {
         serde_json::from_str(text).unwrap_or_default()
     }
 
-    /// The tier and policy for this request. A course section sets the
-    /// baseline, explicit flags and a full `policy` restrict it further,
-    /// and an assignment manifest restricts it again. A section named
-    /// here that the course does not define is reported by `problem`.
-    fn options(&self) -> Options {
-        let mut policy = Policy::default();
-        let mut tier = self.tier.as_deref().and_then(Tier::parse);
-        if let (Some(course), Some(section)) = (&self.course, &self.section) {
-            if let Ok(resolved) = course.resolve(section) {
-                if let Some(t) = resolved.tier.as_deref().and_then(Tier::parse) {
-                    tier = Some(t);
-                }
-                policy = resolved.policy;
-            }
-        }
-        policy.restrict_with(&Policy {
-            deny_sorry: self.deny_sorry,
-            deny_axioms: self.deny_axioms,
-            deny_classical: self.deny_classical,
-            deny_tactics: self.deny_tactics.clone(),
-            ..Policy::default()
-        });
-        if let Some(extra) = &self.policy {
-            policy.restrict_with(extra);
-        }
-        if let Some(manifest) = &self.assignment {
-            if let Some(t) = manifest.tier.as_deref().and_then(Tier::parse) {
-                tier = Some(t);
-            }
-            policy.restrict_with(&manifest.policy);
-        }
+    fn options(&self) -> Result<Options, String> {
         Options {
-            tier,
-            policy,
+            tier: self.tier.as_deref().and_then(Tier::parse),
+            policy: Policy {
+                deny_sorry: self.deny_sorry,
+                deny_axioms: self.deny_axioms,
+                deny_classical: self.deny_classical,
+                deny_tactics: self.deny_tactics.clone(),
+                ..Policy::default()
+            },
             std_dir: Some("lib".to_string()),
         }
+        .resolve(
+            self.course.as_ref(),
+            self.section.as_deref(),
+            self.policy.as_ref(),
+            self.assignment.as_ref(),
+        )
     }
 
-    /// A message when the request names a section the course lacks.
-    fn problem(&self) -> Option<String> {
-        match (&self.course, &self.section) {
-            (Some(course), Some(section)) => course.resolve(section).err(),
-            (None, Some(section)) => Some(format!(
-                "the section `{section}` was requested without a course"
-            )),
-            _ => None,
-        }
-    }
-
-    fn path(&self) -> String {
-        self.path.clone().unwrap_or_else(|| "main.ctea".to_string())
+    fn path(&self) -> &str {
+        self.path.as_deref().unwrap_or("main.ctea")
     }
 }
 
@@ -126,28 +97,36 @@ pub fn standard_library() -> VirtualFs {
     fs
 }
 
+thread_local! {
+    static LIBRARY: hol_session::FrozenLibrary = standard_library().freeze();
+}
+
 /// Runs the analysis on a source with JSON options; returns JSON.
 pub fn analyze_json(source: &str, options: &str) -> String {
     let opts = RequestOptions::parse(options);
-    if let Some(problem) = opts.problem() {
-        return serde_json::json!({ "error": problem }).to_string();
-    }
-    let fs = standard_library();
-    let analysis = analyze(
-        &fs,
-        opts.options(),
-        Some(&opts.path()),
-        source,
-        opts.assignment.as_ref(),
-    );
+    let options = match opts.options() {
+        Ok(options) => options,
+        Err(problem) => return serde_json::json!({ "error": problem }).to_string(),
+    };
+    let analysis = LIBRARY.with(|fs| {
+        analyze(
+            fs,
+            options,
+            Some(opts.path()),
+            source,
+            opts.assignment.as_ref(),
+        )
+    });
     serde_json::to_string(&analysis).unwrap_or_else(|e| format!("{{\"error\":\"{e}\"}}"))
 }
 
 /// Tactic hints at a line; returns JSON.
 pub fn hints_json(source: &str, options: &str, line: u32) -> String {
     let opts = RequestOptions::parse(options);
-    let fs = standard_library();
-    let hints = hints(&fs, opts.options(), Some(&opts.path()), source, line);
+    let Ok(options) = opts.options() else {
+        return "[]".to_owned();
+    };
+    let hints = LIBRARY.with(|fs| hints(fs, options, Some(opts.path()), source, line));
     serde_json::to_string(&hints).unwrap_or_else(|e| format!("{{\"error\":\"{e}\"}}"))
 }
 

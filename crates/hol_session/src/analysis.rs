@@ -5,7 +5,8 @@
 use serde::Serialize;
 
 use hol_elab::{print_term, Status};
-use hol_syntax::{parse_file, Command, Tactic, TacticKind};
+use hol_kernel::{Name, Term, TermView};
+use hol_tactics::Goal;
 
 use crate::{CheckResult, Decl, Diag, FileSystem, GoalView, Options, Session, Severity};
 
@@ -77,6 +78,8 @@ pub struct Analysis {
 #[derive(Clone, Debug, Serialize)]
 pub struct Hint {
     pub tactic: String,
+    /// The exact indented text checked at the cursor.
+    pub insertion: String,
     pub description: String,
     pub closes_goal: bool,
 }
@@ -99,8 +102,8 @@ pub fn analyze(
     source: &str,
     manifest: Option<&crate::Manifest>,
 ) -> Analysis {
-    let policy = opts.policy.clone();
     let result = Session::new(fs, opts).check(path, source);
+    let policy = &result.policy;
     let assignment = manifest.map(|m| crate::check_manifest(&result, m));
     let rules = policy.has_rules().then(|| RulesView {
         section: policy.section.clone(),
@@ -114,7 +117,8 @@ pub fn analyze(
     let mut theorems = Vec::new();
     for (name, (span, steps)) in &result.steps {
         let initial = steps
-            .first()
+            .iter()
+            .min_by_key(|s| s.span.line)
             .map(|s| s.before.iter().map(|g| result.render_goal(g)).collect())
             .unwrap_or_default();
         let mut views = Vec::new();
@@ -345,88 +349,26 @@ fn explain_step(text: &str, before: &[GoalView], after: &[GoalView]) -> String {
     }
 }
 
-/// Finds the theorem and tactic index at a line: the number of tactics
-/// at or before the line, and the indentation to use for an insertion.
-fn locate(source: &str, line: u32) -> Option<(String, usize, usize)> {
-    let parsed = parse_file(source);
-    for command in &parsed.file.commands {
-        if let Command::Theorem {
-            name, proof, span, ..
-        } = command
-        {
-            if line < span.line || line > span.end_line {
-                continue;
-            }
-            let flat = flatten(proof);
-            let mut index = 0;
-            let mut indent = 2;
-            for (i, tactic) in flat.iter().enumerate() {
-                if tactic.span.line <= line {
-                    index = i + 1;
-                    let text = source
-                        .lines()
-                        .nth(tactic.span.line as usize - 1)
-                        .unwrap_or("");
-                    indent = text.chars().take_while(|c| c.is_whitespace()).count();
-                }
-            }
-            return Some((name.name.clone(), index, indent));
-        }
-    }
-    None
-}
-
-fn flatten(tactics: &[Tactic]) -> Vec<&Tactic> {
-    let mut out = Vec::new();
-    for tactic in tactics {
-        out.push(tactic);
-        match &tactic.kind {
-            TacticKind::Cases { arms, .. } | TacticKind::Induction { arms, .. } => {
-                for arm in arms {
-                    out.extend(flatten(&arm.body));
-                }
-            }
-            TacticKind::Have {
-                proof: hol_syntax::HaveProof::Block(body),
-                ..
-            } => out.extend(flatten(body)),
-            _ => {}
-        }
-    }
-    out
-}
-
 /// Candidate tactics from the shape of a goal.
-fn candidates(goal: &GoalView, result: &CheckResult) -> Vec<(String, String)> {
-    let mut out: Vec<(String, String)> = Vec::new();
-    let target = goal.target.as_str();
-    let fresh = |base: &str| -> String {
-        let taken: Vec<&str> = goal.hyps.iter().map(|(n, _)| n.as_str()).collect();
-        let mut name = base.to_string();
+fn candidates(goal: &Goal, result: &CheckResult) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    let target = &goal.target;
+    let taken = goal.taken_names();
+    let fresh = |base: &str| {
+        let mut name = base.to_owned();
         let mut i = 1;
-        while taken.contains(&name.as_str())
-            || goal
-                .vars
-                .iter()
-                .any(|v| v.starts_with(&format!("{name} :")))
-        {
+        while taken.contains(&Name::new(&name)) {
             i += 1;
             name = format!("{base}{i}");
         }
         name
     };
-    if target.starts_with("forall ") {
-        let var = target
-            .trim_start_matches("forall ")
-            .split_whitespace()
-            .next()
-            .unwrap_or("x")
-            .to_string();
+    if let Some(TermView::Lam(var, _, _)) = target.dest_forall().map(Term::view) {
         out.push((
-            format!("intro {}", fresh(&var)),
+            format!("intro {}", fresh(var.as_str())),
             "fix an arbitrary element".to_string(),
         ));
-    } else if target.contains(" -> ") || target.starts_with("not ") {
+    } else if target.dest_imp().is_some() {
         out.push((
             format!("intro {}", fresh("h")),
             "assume the premise".to_string(),
@@ -454,9 +396,9 @@ fn candidates(goal: &GoalView, result: &CheckResult) -> Vec<(String, String)> {
         "contradiction".to_string(),
         "the hypotheses contradict each other".to_string(),
     ));
-    if target.starts_with("exists ") {
+    if target.dest_exists().is_some() {
         for var in &goal.vars {
-            if let Some(name) = var.split(" : ").next() {
+            if let Some((name, _)) = var.as_free() {
                 out.push((
                     format!("exists {name}"),
                     format!("use `{name}` as the witness"),
@@ -470,7 +412,7 @@ fn candidates(goal: &GoalView, result: &CheckResult) -> Vec<(String, String)> {
             format!("apply {name}"),
             format!("reduce the goal through `{name}`"),
         ));
-        if hyp.contains(" /\\ ") || hyp.contains(" <-> ") {
+        if hyp.dest_and().is_some() || hyp.dest_iff().is_some() {
             out.push((
                 format!("exact {name}.left"),
                 format!("the left part of `{name}`"),
@@ -488,7 +430,7 @@ fn candidates(goal: &GoalView, result: &CheckResult) -> Vec<(String, String)> {
                 format!("split `{name}` into its parts"),
             ));
         }
-        if hyp.contains(" \\/ ") {
+        if hyp.dest_or().is_some() {
             out.push((
                 format!(
                     "cases {name} with\n| left {} =>\n    sorry\n| right {} =>\n    sorry",
@@ -498,7 +440,7 @@ fn candidates(goal: &GoalView, result: &CheckResult) -> Vec<(String, String)> {
                 format!("case analysis on `{name}`"),
             ));
         }
-        if hyp.starts_with("exists ") {
+        if hyp.dest_exists().is_some() {
             out.push((
                 format!(
                     "cases {name} with\n| intro {} {} =>\n    sorry",
@@ -509,13 +451,19 @@ fn candidates(goal: &GoalView, result: &CheckResult) -> Vec<(String, String)> {
             ));
         }
     }
-    // Library theorems whose conclusion looks like the goal: cheap textual
-    // prefilter on the outermost connective; speculation verifies.
-    let goal_head = connective_head(target);
+    // Strip only leading premises. An implication inside a conjunction
+    // or a quantifier belongs to the conclusion.
+    let Some((head, _)) = target.strip_app().0.as_const() else {
+        return out;
+    };
     for info in result.env.theorems() {
-        let statement = print_term(&result.env, &info.statement);
-        let conclusion = statement.rsplit(" -> ").next().unwrap_or(&statement);
-        if connective_head(conclusion) == goal_head && goal_head != "atom" {
+        let mut conclusion = &info.statement;
+        while let Some((_, next)) = conclusion.dest_imp() {
+            conclusion = next;
+        }
+        if conclusion.strip_app().0.is_const_named(head.as_str())
+            && conclusion.dest_iff().is_some() == target.dest_iff().is_some()
+        {
             let description = if info.is_imported {
                 format!("use the library theorem `{}`", info.name)
             } else {
@@ -530,39 +478,25 @@ fn candidates(goal: &GoalView, result: &CheckResult) -> Vec<(String, String)> {
     out
 }
 
-fn connective_head(text: &str) -> &'static str {
-    if text.starts_with("forall ") {
-        "forall"
-    } else if text.starts_with("exists ") {
-        "exists"
-    } else if text.contains(" <-> ") {
-        "iff"
-    } else if text.contains(" -> ") {
-        "imp"
-    } else if text.contains(" \\/ ") {
-        "or"
-    } else if text.contains(" /\\ ") {
-        "and"
-    } else if text.contains(" subset ") {
-        "subset"
-    } else if text.contains(" in ") {
-        "mem"
-    } else if text.contains(" = ") {
-        "eq"
-    } else {
-        "atom"
+/// Compare the atoms of the terms, keeping names and types intact.
+fn same_symbols(a: &Term, b: &Term) -> bool {
+    fn atoms<'a>(term: &'a Term, out: &mut Vec<&'a Term>) {
+        match term.view() {
+            TermView::App(f, x) => {
+                atoms(f, out);
+                atoms(x, out);
+            }
+            TermView::Lam(_, _, body) => atoms(body, out),
+            _ => out.push(term),
+        }
     }
-}
-
-/// True when two printed formulas are made of the same symbols, so one
-/// is at most a rearrangement of the other.
-fn same_symbols(a: &str, b: &str) -> bool {
-    let sorted = |text: &str| {
-        let mut chars: Vec<char> = text.chars().filter(|c| !c.is_whitespace()).collect();
-        chars.sort_unstable();
-        chars
-    };
-    sorted(a) == sorted(b)
+    let mut left = Vec::new();
+    let mut right = Vec::new();
+    atoms(a, &mut left);
+    atoms(b, &mut right);
+    left.sort_unstable();
+    right.sort_unstable();
+    left == right
 }
 
 /// Tactic hints for the goal at `line`, verified by running each
@@ -576,29 +510,26 @@ pub fn hints(
     line: u32,
 ) -> Vec<Hint> {
     let result = Session::new(fs, opts.clone()).check(path, source);
-    let Some((theorem, goals)) = result.goals_at(line) else {
+    let Some((theorem, goals, indent)) = result.cursor(line) else {
         return Vec::new();
     };
     let Some(goal) = goals.first() else {
         return Vec::new();
     };
-    let Some((_, _, indent)) = locate(source, line) else {
-        return Vec::new();
-    };
+    let padding = " ".repeat(indent);
+    let lines: Vec<_> = source.lines().collect();
+    let (before, after) = lines.split_at((line as usize).min(lines.len()));
+    let before = before.join("\n");
+    let after = after.join("\n");
     let mut hints = Vec::new();
     let mut seen = std::collections::BTreeSet::new();
     for (tactic, description) in candidates(goal, &result) {
         if !seen.insert(tactic.clone()) {
             continue;
         }
-        let padding = " ".repeat(indent);
-        let inserted: Vec<String> = tactic.lines().map(|l| format!("{padding}{l}")).collect();
-        let mut lines: Vec<String> = source.lines().map(str::to_string).collect();
-        let at = (line as usize).min(lines.len());
-        for (offset, text) in inserted.iter().enumerate() {
-            lines.insert(at + offset, text.clone());
-        }
-        let candidate_source = lines.join("\n") + "\n";
+        let inserted: Vec<_> = tactic.lines().map(|l| format!("{padding}{l}")).collect();
+        let insertion = inserted.join("\n");
+        let candidate_source = format!("{before}\n{insertion}\n{after}\n");
         let trial = Session::new(fs, opts.clone()).check(path, &candidate_source);
         let first_inserted = line + 1;
         let last_inserted = line + inserted.len() as u32;
@@ -609,26 +540,18 @@ pub fn hints(
             continue;
         }
         // The tactic must have run: the theorem's steps must include it.
-        let ran = trial
+        let Some(step) = trial
             .steps
-            .get(&theorem)
-            .map(|(_, steps)| steps.iter().any(|s| s.span.line == first_inserted))
-            .unwrap_or(false);
-        if !ran {
+            .get(theorem)
+            .and_then(|(_, steps)| steps.iter().find(|s| s.span.line == first_inserted))
+        else {
             continue;
-        }
-        let step = trial
-            .steps
-            .get(&theorem)
-            .and_then(|(_, steps)| steps.iter().find(|s| s.span.line == first_inserted));
+        };
         // A step that only reorders the goal (commutativity, symmetry) is
         // worth suggesting when the reordered goal is a hypothesis, and
         // is a detour otherwise.
-        let detour = step
-            .filter(|s| s.after.len() == s.before.len())
-            .and_then(|s| s.after.first())
-            .map(|g| trial.render_goal(g))
-            .is_some_and(|after| {
+        let detour = step.after.len() == step.before.len()
+            && step.after.first().is_some_and(|after| {
                 after.target != goal.target
                     && same_symbols(&after.target, &goal.target)
                     && !after.hyps.iter().any(|(_, hyp)| *hyp == after.target)
@@ -636,13 +559,11 @@ pub fn hints(
         if detour {
             continue;
         }
-        let closes_goal = step
-            .map(|s| s.after.len() < s.before.len())
-            .unwrap_or(false);
         hints.push(Hint {
-            tactic: tactic.clone(),
+            tactic,
+            insertion,
             description,
-            closes_goal,
+            closes_goal: step.after.len() < step.before.len(),
         });
         if hints.len() >= 8 {
             break;

@@ -272,13 +272,8 @@ function syncBookReset() {
   if (changed) reset.textContent = `Start ${openBookFile.name} over`;
 }
 
-function insertAfterLine(lineNumber, text) {
+function insertAfterLine(lineNumber, block) {
   const line = editor.state.doc.line(lineNumber);
-  const indent = line.text.match(/^\s*/)[0];
-  const block = text
-    .split("\n")
-    .map((t) => indent + t)
-    .join("\n");
   editor.dispatch({
     changes: { from: line.to, insert: "\n" + block },
     selection: { anchor: line.to + 1 + block.length },
@@ -407,7 +402,7 @@ function goalsAt(theorem, lineNumber) {
   let goals = theorem.initial;
   let stepIndex = -1;
   theorem.steps.forEach((step, index) => {
-    if (step.line <= lineNumber) {
+    if (step.end_line <= lineNumber) {
       goals = step.after;
       stepIndex = index;
     }
@@ -634,7 +629,7 @@ async function runHints() {
       why.className = "why";
       why.textContent = hint.description + (hint.closes_goal ? " (closes the goal)" : "");
       div.append(code, why);
-      div.addEventListener("click", () => insertAfterLine(line, hint.tactic));
+      div.addEventListener("click", () => insertAfterLine(line, hint.insertion));
       hintsEl.appendChild(div);
     }
   } catch (error) {

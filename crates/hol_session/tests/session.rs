@@ -13,7 +13,12 @@ fn library() -> VirtualFs {
     fs
 }
 
-fn check(fs: &VirtualFs, opts: Options, path: &str, source: &str) -> hol_session::CheckResult {
+fn check(
+    fs: &dyn hol_session::FileSystem,
+    opts: Options,
+    path: &str,
+    source: &str,
+) -> hol_session::CheckResult {
     Session::new(fs, opts).check(Some(path), source)
 }
 
@@ -194,13 +199,14 @@ theorem wrong_turn (P Q R : Prop) : (P -> R) -> (Q -> R) -> P -> R := by
 }
 
 #[test]
-fn a_logic_or_mode_line_before_the_imports_changes_nothing_but_speed() {
-    let fs = library();
+fn cached_imports_respect_tier_and_mode() {
+    let fs = library().freeze();
     let body = "import ../lib/prelude.ctea\n\ndata Color\n| red\n| green\n\ntheorem t : not (red = green) := by\n  simp\n  intro h\n  exact h\n";
-    // Checked twice: the second run takes the imports from the cache.
+    // Warm the cache before changing the directives.
     for _ in 0..2 {
         // With the tier on the first line, the data type is accepted.
         let with_line = format!("logic hol\n{body}");
+        assert!(check(&fs, Options::default(), "work/a.ctea", &with_line).ok());
         let result = check(&fs, Options::default(), "work/a.ctea", &with_line);
         assert!(!result.has_errors(), "{:?}", result.diagnostics);
         // The cached imports do not carry that tier to a file without it.
@@ -226,4 +232,90 @@ fn a_logic_or_mode_line_before_the_imports_changes_nothing_but_speed() {
             "accepted theorem c (constructive)"
         );
     }
+}
+
+#[test]
+fn changing_a_transitive_import_invalidates_theorems() {
+    let mut fs = library();
+    let source = "import lib/prelude.ctea\ntheorem use_id (Q : Prop) : Q -> Q := by\n  exact id\n";
+    let run = |fs: &VirtualFs| check(fs, Options::default(), "hw.ctea", source);
+    assert!(run(&fs).ok());
+    fs.add("lib/prop.ctea", "");
+    let result = run(&fs);
+    assert!(!result.ok());
+    assert!(result
+        .diagnostics
+        .iter()
+        .any(|d| d.message.contains("unknown hypothesis or theorem `id`")));
+}
+
+#[test]
+fn failed_proofs_leave_a_hole_for_dependents_only() {
+    let source = "\
+theorem bad (P : Prop) : P := by
+  trivial
+theorem dependent (P : Prop) : P := by
+  exact bad
+theorem independent : True := by
+  trivial
+";
+    let result = check(&VirtualFs::default(), Options::default(), "hw.ctea", source);
+    assert_eq!(
+        result.decls.iter().map(|d| d.status).collect::<Vec<_>>(),
+        [
+            DeclStatus::Failed,
+            DeclStatus::Incomplete,
+            DeclStatus::Accepted
+        ]
+    );
+    assert!(result.steps.contains_key("bad"));
+    assert!(!result.derivations.contains_key("bad"));
+    assert!(result.derivations.contains_key("dependent"));
+}
+
+#[test]
+fn rewriting_uses_the_shallowest_instance_and_counts_duplicates() {
+    let source = "\
+logic fol_nat
+theorem one (a b : Nat) (h : a = b) (k : succ(a) = b) : succ(a) = a := by
+  rewrite -> h
+  exact k
+
+theorem both (a b : Nat) (h : a = b) (k : succ(b) = b) : succ(a) = a := by
+  rewrite all -> h
+  exact k
+
+theorem under_binder (a b : Nat) (h : a = b) : forall n : Nat, a + n = b + n := by
+  rewrite -> h
+  intro n
+  refl
+";
+    let result = check(&VirtualFs::default(), Options::default(), "hw.ctea", source);
+    assert!(result.ok(), "{:?}", result.diagnostics);
+    assert_eq!(result.diagnostics.len(), 1);
+    assert!(result.diagnostics[0]
+        .message
+        .contains("1st of 2 occurrences"));
+    assert_eq!(result.diagnostics[0].line, 3);
+}
+
+#[test]
+fn a_cached_library_does_not_share_root_paths_or_policies() {
+    let mut fs = library();
+    fs.add("other/prop.ctea", "");
+    let fs = fs.freeze();
+    let source = "import prop.ctea\ntheorem t (P : Prop) : P -> P := by\n  exact id\n";
+    let opts = Options {
+        policy: Policy {
+            deny_tactics: vec!["exact".to_owned()],
+            ..Policy::default()
+        },
+        ..Options::default()
+    };
+    assert!(check(&fs, Options::default(), "lib/hw.ctea", source).ok());
+    let denied = check(&fs, opts, "lib/hw.ctea", source);
+    assert_eq!(denied.violations.len(), 1);
+    let json: serde_json::Value = serde_json::from_str(&denied.to_json()).unwrap();
+    assert_eq!(json["policy"]["deny_tactics"][0], "exact");
+    assert!(!check(&fs, Options::default(), "other/hw.ctea", source).ok());
 }

@@ -63,11 +63,6 @@ impl Rule {
 #[derive(Clone, Debug, Default)]
 pub struct Rules {
     pub rules: Vec<Rule>,
-    /// Applied only to the result of a constructor-injectivity rewrite:
-    /// `x = x` becomes `True` and `True /\ P` becomes `P`, so that
-    /// `succ(a) = succ(b)` simplifies to `a = b` while ordinary goals keep
-    /// their trivial equalities.
-    pub tidy: Vec<Rule>,
 }
 
 impl Rules {
@@ -118,22 +113,7 @@ impl Rules {
                 rules.push(rule);
             }
         }
-        let mut tidy = Vec::new();
-        if let Ok(thm) = crate::simp_rules::reflexivity_rule() {
-            if let Some(rule) = Rule::from_thm(subst, &thm, "eq_self", true) {
-                tidy.push(rule);
-            }
-        }
-        if let Ok(props) = crate::simp_rules::propositional_rules() {
-            for (name, thm) in props {
-                if name == "and_true_left" || name == "and_true_right" {
-                    if let Some(rule) = Rule::from_thm(subst, &thm, &name, true) {
-                        tidy.push(rule);
-                    }
-                }
-            }
-        }
-        Rules { rules, tidy }
+        Rules { rules }
     }
 
     /// Only the equation of one definition.
@@ -155,10 +135,7 @@ impl Rules {
                 }
             }
         }
-        Rules {
-            rules,
-            tidy: Vec::new(),
-        }
+        Rules { rules }
     }
 
     /// Adds `x = x <-> True` and the `True`/`False` propositional
@@ -175,13 +152,14 @@ impl Rules {
                 self.rules.push(rule);
             }
         }
-        if let Ok(props) = crate::simp_rules::propositional_rules() {
-            for (name, thm) in props {
-                if let Some(rule) = Rule::from_thm(subst, &thm, &name, true) {
-                    self.rules.push(rule);
-                }
+        crate::simp_rules::PROPOSITIONAL_RULES.with(|rules| {
+            for (name, thm) in rules {
+                self.rules.push(
+                    Rule::from_thm(subst, thm, name, true)
+                        .expect("decision rule must be an equation"),
+                );
             }
-        }
+        });
     }
 
     /// Adds, for every enumeration type, the rules that replace a
@@ -212,7 +190,6 @@ impl Rules {
             .partition(|r| r.name == "equation");
         Rules {
             rules: eqs.into_iter().chain(rest).collect(),
-            tidy: self.tidy.clone(),
         }
     }
 
@@ -292,36 +269,40 @@ pub(crate) fn rewrite_root(subst: &Subst, rules: &Rules, t: &Term) -> Option<Thm
     None
 }
 
-/// One bottom-up pass. Returns `None` when nothing changed.
-fn rewrite_pass(subst: &Subst, rules: &Rules, t: &Term) -> hol_kernel::Result<Option<Thm>> {
-    let inner = match t.view() {
+/// Lift conversions of immediate subterms through application and abstraction.
+/// Both explicit rewriting and normalization use the same kernel rules.
+pub(crate) fn rewrite_children(
+    t: &Term,
+    mut visit: impl FnMut(&Term) -> hol_kernel::Result<Option<Thm>>,
+) -> hol_kernel::Result<Option<Thm>> {
+    match t.view() {
         TermView::App(f, x) => {
-            let cf = rewrite_pass(subst, rules, f)?;
-            let cx = rewrite_pass(subst, rules, x)?;
-            match (cf, cx) {
-                (None, None) => None,
-                (cf, cx) => {
-                    let cf = match cf {
-                        Some(c) => c,
-                        None => refl(f)?,
-                    };
-                    let cx = match cx {
-                        Some(c) => c,
-                        None => refl(x)?,
-                    };
-                    Some(mk_comb(&cf, &cx)?)
-                }
+            let cf = visit(f)?;
+            let cx = visit(x)?;
+            if cf.is_none() && cx.is_none() {
+                return Ok(None);
             }
+            let cf = match cf {
+                Some(c) => c,
+                None => refl(f)?,
+            };
+            let cx = match cx {
+                Some(c) => c,
+                None => refl(x)?,
+            };
+            mk_comb(&cf, &cx).map(Some)
         }
         TermView::Lam(..) => {
             let (var, body) = t.open_fresh(&BTreeSet::new()).expect("lambda");
-            match rewrite_pass(subst, rules, &body)? {
-                None => None,
-                Some(cb) => Some(abs(&var, &cb)?),
-            }
+            visit(&body)?.map(|cb| abs(&var, &cb)).transpose()
         }
-        _ => None,
-    };
+        _ => Ok(None),
+    }
+}
+
+/// One bottom-up pass. Returns `None` when nothing changed.
+fn rewrite_pass(subst: &Subst, rules: &Rules, t: &Term) -> hol_kernel::Result<Option<Thm>> {
+    let inner = rewrite_children(t, |child| rewrite_pass(subst, rules, child))?;
     let current = match &inner {
         Some(c) => rhs(c),
         None => t.clone(),

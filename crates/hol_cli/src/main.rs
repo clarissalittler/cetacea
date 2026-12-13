@@ -294,33 +294,10 @@ fn run() -> ExitCode {
         return usage();
     };
 
-    // The section sets the baseline; flags and a manifest only restrict.
-    let mut policy = Policy::default();
-    if let Some(id) = &section {
-        let Some(course) = &course else {
-            eprintln!("error: --section needs --course COURSE.json");
-            return ExitCode::from(2);
-        };
-        match course.resolve(id) {
-            Ok(resolved) => {
-                if let Some(tier) = resolved.tier.as_deref().and_then(Tier::parse) {
-                    opts.tier = Some(tier);
-                }
-                policy = resolved.policy;
-            }
-            Err(message) => {
-                eprintln!("error: {message}");
-                return ExitCode::from(2);
-            }
-        }
+    if section.is_some() && course.is_none() {
+        eprintln!("error: --section needs --course COURSE.json");
+        return ExitCode::from(2);
     }
-    policy.restrict_with(&flags);
-    if flags.advisory {
-        // `--advisory` relaxes the section's rules to warnings. A
-        // manifest, merged below, is graded strictly regardless.
-        policy.advisory = true;
-    }
-
     let manifest: Option<Manifest> = match &assignment {
         Some(path) => match std::fs::read_to_string(path)
             .ok()
@@ -334,25 +311,25 @@ fn run() -> ExitCode {
         },
         None => None,
     };
-    if let Some(manifest) = &manifest {
-        if let Some(tier) = manifest.tier.as_deref().and_then(Tier::parse) {
-            opts.tier = Some(tier);
+    opts.policy = flags;
+    let mut opts = match opts.resolve(course.as_ref(), section.as_deref(), None, manifest.as_ref())
+    {
+        Ok(opts) => opts,
+        Err(message) => {
+            eprintln!("error: {message}");
+            return ExitCode::from(2);
         }
-        policy.restrict_with(&manifest.policy);
-    }
-    if make_assignment.is_some() {
-        // A skeleton is full of `sorry`; its own check runs unrestricted
-        // and the rules are written into the manifest instead.
-        opts.policy = Policy::default();
-    } else {
-        opts.policy = policy.clone();
-    }
+    };
+    // Check the skeleton unrestricted and put its rules in the manifest.
+    let skeleton_policy = make_assignment
+        .as_ref()
+        .map(|_| std::mem::take(&mut opts.policy));
     let tier_name = opts.tier.map(|t| t.name().to_string());
     let Some(result) = check_path(&file, opts) else {
         eprintln!("error: cannot read `{file}`");
         return ExitCode::from(2);
     };
-    if let Some(title) = make_assignment {
+    if let (Some(title), Some(policy)) = (make_assignment, skeleton_policy) {
         let manifest = manifest_with_policy(&result, &title, tier_name.as_deref(), policy);
         println!("{}", serde_json::to_string_pretty(&manifest).unwrap());
         return if result.has_errors() {
@@ -363,8 +340,7 @@ fn run() -> ExitCode {
     }
     let report = manifest.as_ref().map(|m| check_manifest(&result, m));
     if json {
-        let mut value: serde_json::Value = serde_json::from_str(&result.to_json()).unwrap();
-        value["policy"] = serde_json::to_value(&policy).unwrap();
+        let mut value = serde_json::to_value(result.report()).unwrap();
         if let Some(report) = &report {
             value["assignment"] = serde_json::to_value(report).unwrap();
         }
