@@ -887,3 +887,180 @@ theorem representatives_exist (V E : Type) (n : Nat)
         apply exactly
         exact free2 free
       arith
+
+-- A connected graph has one piece.
+theorem connected_representatives (V E : Type) (G : Graph V E) (R : List V)
+  : Connected(G) -> Representatives(G, R) -> length(R) <= 1 := by
+  intro hc
+  intro hR
+  unfold Representatives at hR
+  obtain nd inside reach distinct := hR
+  cases R with
+  | nil =>
+      arith
+  | cons r t =>
+      cases t with
+      | nil =>
+          simp
+          arith
+      | cons s t2 =>
+          exfalso
+          have hr : r in verts(G) := by
+            apply inside r
+            auto
+          have hs : s in verts(G) := by
+            apply inside s
+            auto
+          have same : r = s := by
+            apply distinct r s
+            auto
+            auto
+            unfold Connected at hc
+            exact hc r s hr hs
+          simp at nd
+          auto
+
+-- A connected graph with `n` edges has at most `n + 1` vertices.
+theorem connected_vertices_le (V E : Type) (G : Graph V E) (m n : Nat)
+  : IsGraph(G) -> Connected(G) -> HasCard(verts(G), m) -> HasCard(edges(G), n)
+    -> m <= n + 1 := by
+  intro hg
+  intro hc
+  intro hv
+  intro he
+  obtain R hR big exactly := representatives_exist G m hg he hv
+  have one := connected_representatives hc hR
+  arith
+
+-- A tree with `m` vertices has `m - 1` edges.
+theorem tree_vertices (V E : Type) (G : Graph V E) (m n : Nat)
+  : IsGraph(G) -> Tree(G) -> 0 < m -> HasCard(verts(G), m) -> HasCard(edges(G), n)
+    -> m = n + 1 := by
+  intro hg
+  intro ht
+  intro some
+  intro hv
+  intro he
+  unfold Tree at ht
+  obtain hc free := ht
+  obtain R hR big exactly := representatives_exist G m hg he hv
+  have one := connected_representatives hc hR
+  have total := exactly free
+  by_cases bigger : 1 <= length(R)
+  arith
+  have none : R = [] := by
+    cases R with
+    | nil =>
+        refl
+    | cons a t =>
+        exfalso
+        apply bigger
+        simp
+        arith
+  exfalso
+  have at_least : exists k : Nat, m = k + 1 := by
+    exists m - 1
+    arith
+  obtain k hk := at_least
+  rewrite -> hk at hv
+  obtain x hx := card_has_element hv
+  unfold Representatives at hR
+  obtain nd inside reach distinct := hR
+  obtain r hr to_r := reach x hx
+  rewrite -> none at hr
+  simp at hr
+  contradiction
+
+theorem circuit_has_edge (V E : Type) (G : Graph V E) (x : V) (p : List (Prod E V))
+  : Circuit(G, x, p) -> exists e : E, elem(e, walkEdges(p)) /\ e in edges(G) := by
+  intro h
+  cases p with
+  | nil =>
+      auto
+  | cons s t =>
+      exists fst(s)
+      auto
+
+-- A connected graph with one edge fewer than vertices is a tree: a
+-- circuit would have an edge to spare.
+theorem connected_is_tree (V E : Type) (G : Graph V E) (n : Nat)
+  : IsGraph(G) -> Connected(G) -> HasCard(verts(G), n + 1) -> HasCard(edges(G), n)
+    -> Tree(G) := by
+  intro hg
+  intro hc
+  intro hv
+  intro he
+  unfold Tree
+  split
+  exact hc
+  intro x
+  intro p
+  intro circuit
+  obtain e used hin := circuit_has_edge circuit
+  obtain k hk fewer := card_remove hin he
+  have still : Connected(removeEdge(G, e)) := remove_circuit_edge hg hc circuit used hin
+  have few : n + 1 <= k + 1 := by
+    apply connected_vertices_le {G := removeEdge(G, e)}
+    exact remove_edge_is_graph hg
+    exact still
+    exact hv
+    exact fewer
+  arith
+
+-- Every finite connected graph has a spanning tree: as long as there is
+-- a circuit, take one of its edges away.
+theorem spanning_tree_exists (V E : Type) (n : Nat)
+  : forall G : Graph V E, IsGraph(G) -> Connected(G) -> HasCard(edges(G), n)
+    -> exists T : Graph V E, SpanningTree(T, G) := by
+  induction n with
+  | zero =>
+      intro G
+      intro hg
+      intro hc
+      intro he
+      exists G
+      unfold SpanningTree
+      split
+      exact subgraph_refl
+      split
+      auto
+      unfold Tree
+      split
+      exact hc
+      intro x
+      intro p
+      intro circuit
+      obtain e used hin := circuit_has_edge circuit
+      have none : not (e in edges(G)) := card_zero he
+      exact none hin
+  | succ j ih =>
+      intro G
+      intro hg
+      intro hc
+      intro he
+      by_cases free : CircuitFree(G)
+      exists G
+      auto [subgraph_refl]
+      have some : exists (x : V) (p : List (Prod E V)), Circuit(G, x, p) := by
+        by_contra none
+        apply free
+        auto
+      obtain x p circuit := some
+      obtain e used hin := circuit_has_edge circuit
+      obtain k hk fewer := card_remove hin he
+      have kn : k = j := by
+        arith
+      have still : Connected(removeEdge(G, e)) := remove_circuit_edge hg hc circuit used hin
+      have he2 : HasCard(edges(removeEdge(G, e)), j) := by
+        rewrite <- kn
+        exact fewer
+      have hg2 : IsGraph(removeEdge(G, e)) := remove_edge_is_graph hg
+      obtain T hT := ih removeEdge(G, e) hg2 still he2
+      exists T
+      unfold SpanningTree at hT
+      unfold SpanningTree
+      split
+      apply subgraph_trans
+      exact hT.left
+      exact remove_edge_subgraph
+      auto

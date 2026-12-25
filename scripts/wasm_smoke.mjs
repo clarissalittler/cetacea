@@ -85,4 +85,5 @@ await run("arith adds up hypotheses", "logic fol_nat\ntheorem t (x y : Nat) (h :
 await run("20 * 20 = 400 by refl", "logic fol_nat\ntheorem t : 20 * 20 = 400 := by\n  refl\n", {}, (r) => r.ok === true || firstErr(r));
 await run("22 * 22 = 484 by simp", "logic fol_nat\ntheorem t : 22 * 22 = 484 := by\n  simp\n  refl\n", {}, (r) => r.ok === true || firstErr(r));
 await run("30 * 30 computed (over depth cap)", "logic fol_nat\ntheorem t : 30 * 30 = 30 * 30 := by\n  simp\n  refl\n", {}, (r) => typeof r.ok === "boolean" || "no result");
+await run("graphs with named edges", readFileSync(join(root, "examples/multigraphs.ctea"), "utf8"), {}, (r) => r.ok === true || firstErr(r));
 process.exit(failures ? 1 : 0);

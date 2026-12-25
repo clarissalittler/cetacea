@@ -85,7 +85,7 @@ fn a_false_statement_is_refused_and_the_false_part_is_named() {
     );
     let lines = error(&result);
     assert!(
-        has(&lines, "this part is false: `elem(blue, cons(red, nil))`"),
+        has(&lines, "this part is false: `elem(blue, [red])`"),
         "{lines:?}"
     );
 

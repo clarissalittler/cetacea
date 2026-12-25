@@ -11,7 +11,7 @@
 //! equations and biconditionals among them become simplification rules.
 //! Reasoning is constructive throughout. Every step is a kernel rule.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 
 use hol_elab::{Env, SymbolKind};
@@ -38,17 +38,40 @@ const MAX_FACTS: usize = 400;
 const MAX_OPENED: u32 = 24;
 const MAX_SPLITS: u32 = 7;
 
-/// The rounds of the search. Each says whether to look inside the
-/// definitions that facts are stated with, and how many times the search
-/// may choose between alternatives on the way down.
-const ROUNDS: [(bool, u32); 7] = [
-    (false, 1),
-    (false, 2),
-    (true, 1),
-    (true, 2),
-    (false, 3),
-    (true, 3),
-    (true, 4),
+/// One attempt at the whole goal.
+struct Round {
+    /// Whether to look inside the definitions that facts are stated with.
+    opening: bool,
+    /// Whether to draw every conclusion the facts allow, or only work
+    /// back from the goal.
+    forward: bool,
+    /// How many times to choose between alternatives on the way down.
+    depth: u32,
+}
+
+const fn round(opening: bool, forward: bool, depth: u32) -> Round {
+    Round {
+        opening,
+        forward,
+        depth,
+    }
+}
+
+/// How many goals a round that only works backward may look at. Most
+/// goals fall to such a round, and it costs little.
+const MAX_BACKWARD_STEPS: u32 = 150;
+
+/// The rounds of the search, cheapest first.
+const ROUNDS: [Round; 9] = [
+    round(false, false, 2),
+    round(false, true, 1),
+    round(false, true, 2),
+    round(false, true, 3),
+    round(true, false, 2),
+    round(true, true, 1),
+    round(true, true, 2),
+    round(true, true, 3),
+    round(true, true, 4),
 ];
 
 /// A statement of the form `forall xs, A -> ... -> C`, ready to be used.
@@ -86,8 +109,14 @@ pub struct Auto<'a> {
     arith: Option<Arith<'a>>,
     /// Whether facts are taken out of their definitions.
     opening: Cell<bool>,
+    forward: Cell<bool>,
+    max_steps: Cell<u32>,
     steps: Cell<u32>,
+    /// What [`Auto::expose`] has worked out so far.
+    exposed: RefCell<HashMap<Term, Option<Thm>>>,
     fresh: Cell<u32>,
+    /// `|- forall p, (fst(p), snd(p)) = p`, where there are pairs.
+    whole: Option<Thm>,
 }
 
 /// A clause opened up: its parts, over fresh metavariables.
@@ -112,10 +141,19 @@ impl<'a> Auto<'a> {
             rules: rules.clone(),
             subst: subst.clone(),
             env,
-            arith: Arith::new(env, subst, rules),
+            // Where arithmetic is by hand, this does none of it.
+            arith: if env.computes_by_hand() {
+                None
+            } else {
+                Arith::new(env, subst, rules)
+            },
             opening: Cell::new(false),
+            forward: Cell::new(false),
+            max_steps: Cell::new(MAX_STEPS),
             steps: Cell::new(0),
+            exposed: RefCell::default(),
             fresh: Cell::new(0),
+            whole: None,
         }
     }
 
@@ -133,8 +171,15 @@ impl<'a> Auto<'a> {
         lemmas: &[Thm],
         goal: &Term,
     ) -> Result<Option<Thm>> {
-        if let Some(rule) = pair_of_parts(self.env)? {
-            self.add_rule(&rule);
+        self.whole = pair_of_parts(self.env)?;
+        if let Some(whole) = &self.whole {
+            let mut vars = BTreeSet::new();
+            whole.concl().type_vars(&mut vars);
+            let map: TypeSubst = vars
+                .into_iter()
+                .map(|v| (v.clone(), Type::var(format!("?{v}").as_str())))
+                .collect();
+            self.add_rule(&inst_type(whole, &map));
         }
         let mut parameters = Vec::new();
         let mut plain = Vec::new();
@@ -164,34 +209,45 @@ impl<'a> Auto<'a> {
             plain.push(closed);
         }
         plain.extend(given.iter().cloned());
-        let mut bases = Vec::new();
-        for opening in [false, true] {
-            self.opening.set(opening);
-            let mut base = Ctx {
-                vars: vars.to_vec(),
-                clauses: parameters.clone(),
-                ..Ctx::default()
-            };
-            for thm in &plain {
-                self.learn(&mut base, thm.clone())?;
-            }
-            for var in vars {
-                self.take_apart(&mut base, var)?;
-            }
-            bases.push(base);
-        }
+        let mut bases: [Option<Ctx>; 2] = [None, None];
         let mut exhausted = [false; 2];
-        for (opening, depth) in ROUNDS {
+        for Round {
+            opening,
+            forward,
+            depth,
+        } in ROUNDS
+        {
             if exhausted[usize::from(opening)] {
                 continue;
             }
             self.opening.set(opening);
+            self.forward.set(forward);
+            self.max_steps.set(if forward {
+                MAX_STEPS
+            } else {
+                MAX_BACKWARD_STEPS
+            });
             self.steps.set(0);
-            let base = bases[usize::from(opening)].clone();
+            let base = &mut bases[usize::from(opening)];
+            if base.is_none() {
+                let mut ctx = Ctx {
+                    vars: vars.to_vec(),
+                    clauses: parameters.clone(),
+                    ..Ctx::default()
+                };
+                for thm in &plain {
+                    self.learn(&mut ctx, thm.clone())?;
+                }
+                for var in vars {
+                    self.take_apart(&mut ctx, var)?;
+                }
+                *base = Some(ctx);
+            }
+            let base = base.clone().expect("set above");
             if let Some(thm) = self.search(base, goal, depth)? {
                 return Ok(Some(thm));
             }
-            exhausted[usize::from(opening)] = self.steps.get() >= MAX_STEPS;
+            exhausted[usize::from(opening)] = forward && self.steps.get() >= MAX_STEPS;
         }
         Ok(None)
     }
@@ -238,6 +294,15 @@ impl<'a> Auto<'a> {
 
     /// One step towards a connective at the head of `t`: `|- t = t'`.
     fn expose(&self, t: &Term) -> Result<Option<Thm>> {
+        if let Some(known) = self.exposed.borrow().get(t) {
+            return Ok(known.clone());
+        }
+        let found = self.expose_anew(t)?;
+        self.exposed.borrow_mut().insert(t.clone(), found.clone());
+        Ok(found)
+    }
+
+    fn expose_anew(&self, t: &Term) -> Result<Option<Thm>> {
         let conv = head_unfold(&self.subst, &self.rules, t)?;
         if rhs(&conv) != *t {
             return Ok(Some(conv));
@@ -506,11 +571,51 @@ impl<'a> Auto<'a> {
         Ok(next)
     }
 
+    fn is_pair(&self, t: &Term) -> bool {
+        self.whole.is_some()
+            && matches!(t.strip_app().0.as_const(), Some((name, _)) if name.as_str() == "pair")
+    }
+
+    /// `|- t = (x, y)` with the constructor, `x` and `y`, for a `t` whose
+    /// type is that of pairs.
+    #[allow(clippy::type_complexity)]
+    fn parts_of(&self, t: &Term) -> Result<Option<(Thm, (Term, Term, Term))>> {
+        let (Some(whole), Type::Con(name, args)) = (&self.whole, t.ty()) else {
+            return Ok(None);
+        };
+        if name.as_str() != "Prod" {
+            return Ok(None);
+        }
+        let conv = if self.is_pair(t) {
+            refl(t)?
+        } else {
+            let Some(info) = self.env.theory().datatype("Prod") else {
+                return Ok(None);
+            };
+            let map: TypeSubst = info
+                .params
+                .iter()
+                .cloned()
+                .zip(args.iter().cloned())
+                .collect();
+            sym(&forall_elim(&inst_type(whole, &map), t)?)?
+        };
+        let made = rhs(&conv);
+        let (pair, sides) = made.strip_app();
+        let [x, y] = sides.as_slice() else {
+            return Ok(None);
+        };
+        Ok(Some((
+            conv.clone(),
+            (pair.clone(), (*x).clone(), (*y).clone()),
+        )))
+    }
+
     // ---- searching ----
 
     fn search(&self, mut ctx: Ctx, goal: &Term, depth: u32) -> Result<Option<Thm>> {
         self.steps.set(self.steps.get() + 1);
-        if self.steps.get() >= MAX_STEPS {
+        if self.steps.get() >= self.max_steps.get() {
             return Ok(None);
         }
         if let Some(thm) = &ctx.absurd {
@@ -581,6 +686,22 @@ impl<'a> Auto<'a> {
             };
             return iff_intro(&there, &back).map(Some);
         }
+        if let Some((a, b)) = goal.dest_eq() {
+            // A pair equals `(x, y)` when its parts are `x` and `y`.
+            if self.is_pair(a) != self.is_pair(b) {
+                if let (Some(left), Some(right)) = (self.parts_of(a)?, self.parts_of(b)?) {
+                    let ((pair, x1, y1), (_, x2, y2)) = (left.1, right.1);
+                    let Some(first) = self.search(ctx.clone(), &Term::eq(&x1, &x2)?, depth)? else {
+                        return Ok(None);
+                    };
+                    let Some(second) = self.search(ctx, &Term::eq(&y1, &y2)?, depth)? else {
+                        return Ok(None);
+                    };
+                    let middle = both(&pair, &first, &second)?;
+                    return trans(&left.0, &trans(&middle, &sym(&right.0)?)?).map(Some);
+                }
+            }
+        }
         if let Some((p, q)) = goal.dest_imp() {
             self.learn(&mut ctx, assume(p)?)?;
             let inner = self.search(ctx, q, depth)?;
@@ -596,7 +717,7 @@ impl<'a> Auto<'a> {
                 return inner.map(|thm| forall_intro(&var, &thm)).transpose();
             }
         }
-        if self.chain(&mut ctx)? {
+        if self.forward.get() && self.chain(&mut ctx)? {
             return self.search(ctx, goal, depth);
         }
         // An unfinished goal in a defined form: look inside.
@@ -1012,7 +1133,7 @@ impl<'a> Auto<'a> {
         depth: u32,
     ) -> Result<Option<(Subst, Vec<Thm>)>> {
         self.steps.set(self.steps.get() + 1);
-        if self.steps.get() >= MAX_STEPS {
+        if self.steps.get() >= self.max_steps.get() {
             return Ok(None);
         }
         let goals: Vec<Term> = goals.iter().map(|g| subst.apply(g)).collect();
@@ -1163,7 +1284,7 @@ impl<'a> Auto<'a> {
     }
 }
 
-/// `|- forall p, (fst(p), snd(p)) = p`, with type metavariables.
+/// `|- forall p, (fst(p), snd(p)) = p`.
 fn pair_of_parts(env: &Env) -> Result<Option<Thm>> {
     let theory = env.theory();
     let Some(info) = theory.datatype("Prod") else {
@@ -1211,12 +1332,7 @@ fn pair_of_parts(env: &Env) -> Result<Option<Thm>> {
     let thm = trans(&both(&pair, &sides[0], &sides[1])?, &sym(&made)?)?;
     let thm = exists_elim(&assume(&inner)?, &b, &thm)?;
     let thm = forall_intro(&whole, &exists_elim(&parts, &a, &thm)?)?;
-    let map: TypeSubst = info
-        .params
-        .iter()
-        .map(|v| (v.clone(), Type::var(format!("?{v}").as_str())))
-        .collect();
-    Ok(Some(inst_type(&thm, &map)))
+    Ok(Some(thm))
 }
 
 /// Whether `x` is a part of `t`.

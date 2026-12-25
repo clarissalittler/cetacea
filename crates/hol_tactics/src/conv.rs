@@ -13,8 +13,8 @@ use std::rc::Rc;
 
 use hol_elab::Env;
 use hol_kernel::{
-    abs, beta_norm_conv, forall_elim, inst_type, mk_comb, refl, sym, trans, Name, Term, TermView,
-    Thm, Type, TypeSubst,
+    abs, beta_norm_conv, eta, forall_elim, inst_type, mk_comb, refl, sym, trans, Name, Term,
+    TermView, Thm, Type, TypeSubst,
 };
 
 use crate::eval::{is_ground, Evaluator};
@@ -414,6 +414,26 @@ pub(crate) fn rewrite_children(
             abs(&var, &inner).map(Some)
         }
         _ => Ok(None),
+    }
+}
+
+/// `|- t = t'` with every `fun x => f(x)` in `t` written `f`.
+pub fn eta_norm_conv(t: &Term) -> hol_kernel::Result<Thm> {
+    fn go(t: &Term) -> hol_kernel::Result<Option<Thm>> {
+        let inside = rewrite_children(t, go)?;
+        let current = inside.as_ref().map(rhs).unwrap_or_else(|| t.clone());
+        if !matches!(current.view(), TermView::Lam(..)) {
+            return Ok(inside);
+        }
+        match (inside, eta(&current)) {
+            (Some(done), Ok(step)) => trans(&done, &step).map(Some),
+            (None, Ok(step)) => Ok(Some(step)),
+            (inside, Err(_)) => Ok(inside),
+        }
+    }
+    match go(t)? {
+        Some(conv) => Ok(conv),
+        None => refl(t),
     }
 }
 

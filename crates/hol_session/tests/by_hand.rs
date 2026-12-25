@@ -97,6 +97,19 @@ fn succ_injectivity_and_disjointness_are_cited() {
 }
 
 #[test]
+fn auto_does_no_arithmetic() {
+    let sum = "theorem t (n m : Nat) : n + m = m + n := by\n  auto\n";
+    accepts(&check_with(false, sum));
+    rejects(&by_hand(sum));
+    let given = "theorem t (n m : Nat) (h : n <= m) : n <= m + 1 := by\n  auto\n";
+    accepts(&check_with(false, given));
+    rejects(&by_hand(given));
+    accepts(&by_hand(
+        "theorem t (P Q : Prop) : P /\\ Q -> Q /\\ P := by\n  auto\n",
+    ));
+}
+
+#[test]
 fn decide_still_evaluates() {
     accepts(&by_hand("theorem t : 20 + 20 ≠ 5 := by\n  decide\n"));
 }

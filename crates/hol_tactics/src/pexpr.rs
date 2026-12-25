@@ -15,7 +15,7 @@ use hol_kernel::{
 };
 use hol_syntax::{Expr, Ident, InstArg, Projection, ProofExpr, Span};
 
-use crate::conv::{head_unfold, normalize, rhs, Rules};
+use crate::conv::{eta_norm_conv, head_unfold, normalize, rhs, Rules};
 use crate::proof::Goal;
 use crate::unify::{meta_display_name, schematize, Subst};
 
@@ -483,6 +483,14 @@ impl<'a> ProofCtx<'a> {
                 let bridge = trans(&nc, &sym(&ne).map_err(kernel(span))?).map_err(kernel(span))?;
                 return Ok(Some(bridge));
             }
+        }
+        // `f` and `fun x => f(x)` are the same function.
+        let eta = |conv: &Thm| trans(conv, &eta_norm_conv(&rhs(conv))?);
+        let nc = eta(&nc).map_err(kernel(span))?;
+        let ne = eta(&ne).map_err(kernel(span))?;
+        if rhs(&nc) == rhs(&ne) {
+            let bridge = trans(&nc, &sym(&ne).map_err(kernel(span))?).map_err(kernel(span))?;
+            return Ok(Some(bridge));
         }
         Err(Diagnostic::new(
             span,

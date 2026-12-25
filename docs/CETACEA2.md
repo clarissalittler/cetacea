@@ -367,7 +367,22 @@ Functions here are real functions `f : A -> B` with `MapsTo(f, S, T)`,
 `examples/counting.ctea` counts two small types and applies pigeonhole
 to them.
 
+`std/count.ctea` goes further. `sumList(f, l)` adds `f(x)` over a list
+(`sum_add`, `sum_const`, `sum_scale`, `sum_le`, `sum_append`), and:
+
+| Theorem | Says |
+|---|---|
+| `card_prod` | `S` has `n` elements and `T` has `m`, so `prod(S, T)` has `n * m` |
+| `card_fibers` | a set is counted by sorting it: add up how many elements `f` sends to each value |
+| `card_insert`, `card_remove` | one element more, one element less |
+| `card_diff`, `card_union` | sizes of a difference, and of a union that may overlap (classical) |
+| `card_subset_exists` | a subset of a finite set has a size (classical) |
+
 ### Graphs
+
+There are two versions. `graph` is the light one, where a graph is only
+a relation between vertices. `multigraph` gives edges names; see
+[Graphs whose edges have names](#graphs-whose-edges-have-names).
 
 `graph` is not part of the prelude; add `import std/graph.ctea` (it
 needs `logic hol`). A graph on a type `V` of vertices is a relation
@@ -400,8 +415,78 @@ constructive.
 six-vertex graph as a `data` type and a `def`, and uses `decide` for
 every question about it that is a finite check: that it is undirected,
 that a given list is a walk, that a set is closed, that a colouring is
-proper. There is no degree, cycle, or tree yet; those need counting
-over the edges.
+proper.
+
+### Graphs whose edges have names
+
+`std/multigraph.ctea`, `std/degree.ctea` and `std/isomorphism.ctea` build
+on each other (importing the last brings in all three). A graph is
+`graph(V, E, f)`: a set of vertices, a set of edges, and a function that
+gives each edge its two ends. Two edges may join the same vertices, and
+an edge may be a loop.
+
+| Name | Says |
+|---|---|
+| `verts(G)`, `edges(G)`, `ends(G, e)` | the parts of a graph |
+| `IsGraph(G)` | the ends of every edge are vertices |
+| `Joins(G, e, x, y)` | the edge `e` joins `x` and `y`, in either order |
+| `Walk(G, x, p, y)` | `p` is a walk from `x` to `y`, written as its steps: `[(e, v), (d, w)]` takes `e` to `v`, then `d` to `w` |
+| `Trail`, `Path` | a walk that repeats no edge; no vertex either |
+| `Circuit(G, x, p)`, `SimpleCircuit` | a trail with an edge in it that comes back to `x` |
+| `Reachable`, `Connected`, `CircuitFree`, `Tree` | as in the course |
+| `Subgraph(H, G)`, `SpanningTree(T, G)`, `removeEdge(G, e)` | parts of a graph |
+| `HasDegree(G, v, k)` | `k` ends of edges sit at `v`, so a loop counts twice |
+| `Simple(G)`, `Complete(G)` | no loops or parallel edges; and every two vertices are joined |
+| `IsIsomorphism(G, H, g, h)`, `Isomorphic(G, H)` | `g` and `h` rename the vertices and edges of `G` to those of `H` |
+
+The main theorems:
+
+| Theorem | Says |
+|---|---|
+| `walk_to_path` | a walk can be cut down to a path |
+| `remove_circuit_edge` | removing an edge of a circuit leaves a connected graph connected |
+| `connected_vertices_le` | a connected graph with `n` edges has at most `n + 1` vertices |
+| `tree_vertices`, `connected_is_tree` | a tree with `m` vertices has `m - 1` edges, and a connected graph with so few is a tree |
+| `spanning_tree_exists` | every finite connected graph has a spanning tree |
+| `handshake`, `total_degree_even` | the degrees add up to twice the number of edges |
+| `degree_by_list` | a degree from the list of ends at a vertex, for `decide` to check |
+| `degree_counts_edges` | a degree is the number of edges at the vertex plus the number of loops |
+| `tree_has_leaf` | a tree with at least two vertices has one of degree 1 |
+| `complete_edges` | twice the edges of a complete graph on `n` vertices is `n * (n - 1)` |
+| `iso_vertex_count`, `iso_edge_count`, `iso_degree`, `iso_connected`, `iso_circuit` | what isomorphic graphs share |
+
+`examples/multigraphs.ctea` has a small graph with parallel edges and a
+loop.
+
+### `arith`
+
+`arith` proves equations and inequalities between natural numbers that
+follow from the ones in the context by adding, subtracting, scaling and
+multiplying out. It takes `=`, `<=`, `<`, their negations, and `/\` and
+`\/` between them, and it knows that a difference stops at zero.
+`arith [h1, thm x]` gives it more facts to use. A product of two unknowns
+is one more unknown to it, so it proves
+`(a + b) * (a + b) = a * a + 2 * a * b + b * b` but needs help with
+`a <= a * a`.
+
+### `auto`
+
+`auto` takes the steps a reader would call routine. It takes hypotheses
+apart, substitutes equals for equals, uses each `forall` and `->` on the
+facts at hand, splits cases, looks inside definitions, and calls `arith`
+for goals about numbers. It never guesses an induction, its search is
+bounded, and its proofs are constructive. `auto [lemma, ...]` adds
+lemmas.
+
+A course section that lists its tactics gets neither `arith` nor `auto`
+until it adds them to `allow_tactics`. Where a section does arithmetic by
+hand, `arith` is refused and `auto` does no arithmetic.
+
+### Lists and long facts
+
+`[a, b, c]` is the list with those members, and `[]` is the empty one.
+`obtain x y hxy := h` takes as many names as the fact has parts, so one
+line opens `exists x y, P /\ Q`.
 
 ### `decide`
 

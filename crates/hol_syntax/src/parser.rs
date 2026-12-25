@@ -1437,6 +1437,17 @@ impl<'a> Parser<'a> {
             if !self.at(&Tok::LParen) {
                 break;
             }
+            // The same goes for `h f(x) (g y)`: once a term has its
+            // arguments, a parenthesis after a space starts anew.
+            if matches!(head, Expr::App(..)) {
+                let end = head.span();
+                if self
+                    .peek()
+                    .is_some_and(|t| t.span.line != end.end_line || t.span.col != end.end_col)
+                {
+                    break;
+                }
+            }
             self.pos += 1;
             let mut args = Vec::new();
             if !self.at(&Tok::RParen) {
