@@ -321,7 +321,11 @@ Compilation is also bounded (512 nodes, depth 64).
 This is diagnostic search, not a proof rule or a decision procedure.
 No countermodel found means **unknown**, not valid. Definitions, sets,
 datatypes, arithmetic, and higher-order binders are deliberately declined
-by this search. Arithmetic has its own, and so do sets: statements about
+by this search. Arithmetic has its own: natural numbers, integers and real
+numbers (at a few fractions), with up to eight variables to choose. It
+computes a variable that a hypothesis gives, as in `a = 2 * x`, and looks
+inside definitions such as `Even` and `Divides`. Sets have one too:
+statements about
 sets, families, relations and products are evaluated in full with one, two
 and three objects, up to a million steps, unless the file has an axiom.
 Supported declared axioms constrain candidate worlds. Any unsupported

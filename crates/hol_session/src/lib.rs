@@ -10,6 +10,7 @@ pub mod arith;
 pub mod assignment;
 pub mod finite;
 pub mod fol;
+mod numeric;
 pub mod policy;
 pub mod prelude;
 pub use analysis::{

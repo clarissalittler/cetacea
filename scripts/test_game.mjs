@@ -131,6 +131,15 @@ test("a goal that became false is noticed", async () => {
   assert.equal(await counterexample(check, GAME, levels, level, body, now.holes[0]), "x = 1, y = 0");
 });
 
+test("a wrong witness is noticed, with everything unpacked", async () => {
+  const { body, now } = await type(
+    "even_add_even", "unfold Even at ha", "unfold Even at hb", "obtain x hx := ha", "obtain y hy := hb",
+    "unfold Even", "exists x * y");
+  assert.match(
+    await counterexample(check, ...place("even_add_even"), body, now.holes[0]),
+    /^a = 2, b = 0, x = 1, y = 0$/);
+});
+
 test("saved files read back, and check outside the game", async () => {
   const solved = new Map([
     ["refl_first", "refl"],
