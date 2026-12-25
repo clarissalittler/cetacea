@@ -49,3 +49,11 @@ jobs:
 
       - name: Smoke-test the browser checker
         run: node scripts/wasm_smoke.mjs
+
+      - name: Verify that the game's level data is current
+        run: python3 scripts/build_game.py --check
+
+      - name: Test the game and its grader
+        run: |
+          node scripts/test_game.mjs
+          python3 scripts/test_grade_game.py

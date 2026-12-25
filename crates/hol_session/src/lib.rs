@@ -465,6 +465,7 @@ impl<'f> Session<'f> {
         if let Some(tier) = opts.tier {
             env.tier = tier;
         }
+        env.arithmetic_by_hand = opts.policy.arithmetic_by_hand;
         Session {
             fs,
             library: None,
@@ -543,6 +544,7 @@ impl<'f> Session<'f> {
                 && prev.prefix == prefix
         }) {
             self.env = hit.env.clone();
+            self.env.arithmetic_by_hand = self.opts.policy.arithmetic_by_hand;
             self.loaded = hit.loaded.clone();
             self.root_imports = hit.root_imports.clone();
             self.decls = hit.decls.clone();

@@ -19,7 +19,7 @@ use crate::unify::{is_meta_name, Subst};
 
 /// The rules `decide` evaluates with.
 pub fn decision_rules(env: &Env, subst: &mut Subst) -> Rules {
-    let mut rules = Rules::definitional(env, subst);
+    let mut rules = Rules::evaluating(env, subst);
     extend_rules(env, subst, &mut rules);
     rules
 }

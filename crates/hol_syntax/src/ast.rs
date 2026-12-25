@@ -58,6 +58,7 @@ pub enum BinOp {
     Add,
     Mul,
     Sub,
+    Pow,
     Le,
     Lt,
 }
@@ -75,6 +76,7 @@ impl BinOp {
             BinOp::Add => "+",
             BinOp::Mul => "*",
             BinOp::Sub => "-",
+            BinOp::Pow => "^",
             BinOp::Le => "<=",
             BinOp::Lt => "<",
         }

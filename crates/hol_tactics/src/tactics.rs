@@ -744,7 +744,18 @@ impl<'a> Runner<'a> {
 
     /// Evaluates a goal with no unknowns. See [`crate::decide`].
     fn decide(&mut self, state: &mut ProofState, goal: &Goal, span: Span) -> Result<()> {
-        let (initial, plain) = self.computation();
+        // `decide` evaluates even where the section asks for arithmetic
+        // by hand; a section that does not want that leaves it out.
+        let by_hand;
+        let (initial, plain) = if self.env.computes_by_hand() {
+            let mut initial = Subst::new();
+            let plain = Rules::evaluating(self.env, &mut initial);
+            by_hand = (initial, plain);
+            (&by_hand.0, &by_hand.1)
+        } else {
+            let computed = self.computation();
+            (&computed.0, &computed.1)
+        };
         let (mut subst, mut rules) = (initial.clone(), plain.clone());
         crate::decide::extend_rules(self.env, &mut subst, &mut rules);
         let (conv, _) = normalize(&subst, &rules, &goal.target).map_err(kernel(span))?;
@@ -1177,6 +1188,17 @@ impl<'a> Runner<'a> {
         };
         if a != b {
             let (a, b) = (a.clone(), b.clone());
+            if self.env.computes_by_hand() {
+                return Err(Diagnostic::new(
+                    span,
+                    format!(
+                        "`refl` failed: `{}` and `{}` are not the same expression",
+                        self.show(&a),
+                        self.show(&b)
+                    ),
+                )
+                .note("arithmetic is done by hand here: `refl` compares the two sides as written, so rewrite until they match"));
+            }
             return Err(Diagnostic::new(
                 span,
                 format!(
@@ -1249,6 +1271,7 @@ impl<'a> Runner<'a> {
                 .0
                 .clone(),
             thm: equation.clone(),
+            permutes: false,
         };
         let (subject, hyp_index) = match at {
             None => (goal.target.clone(), None),
@@ -1263,8 +1286,15 @@ impl<'a> Runner<'a> {
                 (goal.hyps[position].1.clone(), Some(position))
             }
         };
+        let which = if all {
+            Which::All
+        } else if self.env.computes_by_hand() {
+            Which::LeftmostFirst
+        } else {
+            Which::ShallowestFirst
+        };
         let (mut conv, mut count) =
-            rewrite_occurrences(&mut ctx.subst, &rule, &subject, all, span)?;
+            rewrite_occurrences(&mut ctx.subst, &rule, &subject, which, span)?;
         // The old checker searched the computed form of the goal; do the
         // same when the pattern does not occur literally.
         if conv.is_none() {
@@ -1276,7 +1306,7 @@ impl<'a> Runner<'a> {
             if let Some(normalized) = found {
                 let computed = rhs(&normalized);
                 if let (Some(inner), occurrences) =
-                    rewrite_occurrences(&mut ctx.subst, &rule, &computed, all, span)?
+                    rewrite_occurrences(&mut ctx.subst, &rule, &computed, which, span)?
                 {
                     count = occurrences;
                     conv = Some(trans(&normalized, &inner).map_err(kernel(span))?);
@@ -1306,9 +1336,22 @@ impl<'a> Runner<'a> {
                 name: "reverse".to_string(),
                 lhs: r.clone(),
                 thm: sym(&equation).map_err(kernel(span))?,
+                permutes: false,
             };
             let mut probe = ctx.subst.clone();
-            if rewrite_occurrences(&mut probe, &reverse, &subject, false, span)?
+            // A bare `?a`, as in `?a + 0 = ?a`, matches everything, so
+            // finding it says nothing about the direction.
+            let matches_anything = r
+                .as_free()
+                .is_some_and(|(name, _)| name.as_str().starts_with('?'));
+            if !matches_anything
+                && rewrite_occurrences(
+                    &mut probe,
+                    &reverse,
+                    &subject,
+                    Which::ShallowestFirst,
+                    span,
+                )?
                 .0
                 .is_some()
             {
@@ -1814,7 +1857,11 @@ impl<'a> Runner<'a> {
         let mut kept_hyps: Vec<(Name, Term)> = Vec::new();
         let mut reverted_hyps: Vec<(Name, Term)> = Vec::new();
         for (name, hyp) in &goal.hyps {
-            if generalized.iter().any(|g| hyp.contains_var(g)) {
+            // `cases` only looks at the variable, so what is known about
+            // it simply moves along; for `induction` the choice matters
+            // and is left to the student.
+            let follows = !with_ih && hyp.contains_var(&var);
+            if follows || generalized.iter().any(|g| hyp.contains_var(g)) {
                 reverted_hyps.push((name.clone(), hyp.clone()));
             } else {
                 kept_hyps.push((name.clone(), hyp.clone()));
@@ -2223,21 +2270,85 @@ fn bridge(subst: &Subst, rules: &Rules, thm: Thm, target: &Term) -> hol_kernel::
 /// Rewrites the first occurrence (or every occurrence) of the rule's left
 /// side in `t`. Returns `|- t = t'` (or `None` when nothing matched) and
 /// the number of occurrences of the instantiated pattern.
+/// Which occurrences of a pattern `rewrite` replaces.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Which {
+    All,
+    ShallowestFirst,
+    /// Where arithmetic is done by hand, a proof is mostly rewriting with
+    /// one equation several times over, and the next match should be the
+    /// one a reader sees first.
+    LeftmostFirst,
+}
+
+#[derive(Clone, Copy)]
+enum Stop {
+    Never,
+    AfterFirst,
+    /// After the first match at this depth.
+    AtDepth(usize),
+}
+
+/// Every subterm with its depth in the order it is read: an expression
+/// before its parts, and the left side of an equation before the right.
+fn reading_order(t: &Term) -> Vec<(Term, usize)> {
+    let mut out = Vec::new();
+    let mut stack = vec![(t.clone(), 0)];
+    while let Some((term, depth)) = stack.pop() {
+        match term.view() {
+            TermView::App(f, x) => {
+                stack.push((x.clone(), depth + 1));
+                stack.push((f.clone(), depth + 1));
+            }
+            TermView::Lam(..) => {
+                let (_, body) = term.open_fresh(&BTreeSet::new()).expect("lambda");
+                stack.push((body, depth + 1));
+            }
+            _ => {}
+        }
+        out.push((term, depth));
+    }
+    out
+}
+
 fn rewrite_occurrences(
     subst: &mut Subst,
     rule: &Rule,
     t: &Term,
-    all: bool,
+    which: Which,
     span: Span,
 ) -> Result<(Option<Thm>, usize)> {
+    let all = which == Which::All;
+    let subterms = |t: &Term| match which {
+        Which::LeftmostFirst => reading_order(t),
+        _ => subterms(t).collect::<Vec<_>>(),
+    };
+    let is_numeral = |t: &Term| {
+        let mut t = t;
+        while let Some((_, x)) = t.as_app().filter(|(f, _)| f.is_const_named("succ")) {
+            t = x;
+        }
+        t.is_const_named("zero")
+    };
     // First pass: find the first match to instantiate metavariables.
-    let Some(first) = find_first_match(subst, rule, t) else {
+    let try_match = |candidate: &Term| {
+        let mut trial = subst.clone();
+        trial.unify(&rule.lhs, candidate).then_some(trial)
+    };
+    let mut candidates = subterms(t);
+    if which == Which::LeftmostFirst {
+        // `1` is written `succ(0)` inside, but someone rewriting `succ(n)`
+        // to `n + 1` does not mean the `1` that is already there.
+        candidates.sort_by_key(|(term, _)| is_numeral(term));
+    }
+    let first = candidates.iter().find_map(|(term, _)| try_match(term));
+    let Some(first) = first else {
         return Ok((None, 0));
     };
     *subst = first;
     let instantiated = subst.apply_thm(&rule.thm).map_err(kernel(span))?;
     let (lhs, rhs_term) = instantiated.concl().dest_eq().expect("equation");
-    if all && subterms(rhs_term).any(|(term, _)| term == *lhs) {
+    if all && subterms(rhs_term).iter().any(|(term, _)| term == lhs) {
         return Err(Diagnostic::new(
             span,
             format!("`rewrite all` would loop: the replacement `{rhs_term}` contains `{lhs}`"),
@@ -2245,14 +2356,21 @@ fn rewrite_occurrences(
     }
     // Unification fixes one instance. Count just that instance, even when
     // other subterms would also unify with the original schematic rule.
-    let mut depths = subterms(t).filter_map(|(term, depth)| (term == *lhs).then_some(depth));
+    let found = subterms(t);
+    let mut depths = found
+        .iter()
+        .filter_map(|(term, depth)| (term == lhs).then_some(*depth));
     let Some(depth) = depths.next() else {
         return Ok((None, 0));
     };
     let count = 1 + depths.count();
     let mut done = false;
-    let conv = replace_instances(t, lhs, &instantiated, (!all).then_some(depth), &mut done)
-        .map_err(kernel(span))?;
+    let stop = match which {
+        Which::All => Stop::Never,
+        Which::ShallowestFirst => Stop::AtDepth(depth),
+        Which::LeftmostFirst => Stop::AfterFirst,
+    };
+    let conv = replace_instances(t, lhs, &instantiated, stop, &mut done).map_err(kernel(span))?;
     Ok((conv, count))
 }
 
@@ -2284,27 +2402,28 @@ fn find_first_match(subst: &Subst, rule: &Rule, t: &Term) -> Option<Subst> {
     })
 }
 
-/// With a depth, rewrite only the first match at that depth. Without
-/// one, rewrite every match, never descending into a replacement.
+/// Rewrites matches until `stop`, never descending into a replacement.
 fn replace_instances(
     t: &Term,
     lhs: &Term,
     equation: &Thm,
-    depth: Option<usize>,
+    stop: Stop,
     done: &mut bool,
 ) -> hol_kernel::Result<Option<Thm>> {
     if *done {
         return Ok(None);
     }
-    if t == lhs {
-        *done = depth.is_some();
+    if t == lhs && !matches!(stop, Stop::AtDepth(depth) if depth > 0) {
+        *done = !matches!(stop, Stop::Never);
         return Ok(Some(equation.clone()));
     }
-    if depth == Some(0) {
-        return Ok(None);
-    }
+    let inside = match stop {
+        Stop::AtDepth(0) => return Ok(None),
+        Stop::AtDepth(depth) => Stop::AtDepth(depth - 1),
+        other => other,
+    };
     crate::conv::rewrite_children(t, |child| {
-        replace_instances(child, lhs, equation, depth.map(|d| d - 1), done)
+        replace_instances(child, lhs, equation, inside, done)
     })
 }
 

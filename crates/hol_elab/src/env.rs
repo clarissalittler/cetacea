@@ -143,6 +143,11 @@ pub struct Env {
     pub local_declarations: Vec<Name>,
     /// Whether declarations being added come from an import.
     pub importing: bool,
+    /// Recursive functions, such as `+` and `*` on `Nat`, do not compute
+    /// by themselves: a proof has to cite their equations. Set from the
+    /// policy for sections that teach where arithmetic comes from.
+    /// Imported files always compute.
+    pub arithmetic_by_hand: bool,
     counter: u64,
 }
 
@@ -165,6 +170,7 @@ impl Env {
             namespace: Vec::new(),
             local_declarations: Vec::new(),
             importing: false,
+            arithmetic_by_hand: false,
             counter: 0,
         }
     }
@@ -320,12 +326,20 @@ impl Env {
         self.equations.insert(name, thms);
     }
 
+    /// True when the current proof must cite the equations of recursive
+    /// functions instead of having them computed.
+    pub fn computes_by_hand(&self) -> bool {
+        self.arithmetic_by_hand && !self.importing
+    }
+
     pub fn equations(&self, name: &Name) -> Option<&[Thm]> {
         self.equations.get(name).map(|v| v.as_slice())
     }
 
-    pub fn all_equations(&self) -> impl Iterator<Item = &Thm> {
-        self.equations.values().flatten()
+    pub fn all_equations(&self) -> impl Iterator<Item = (&Name, &Thm)> {
+        self.equations
+            .iter()
+            .flat_map(|(name, thms)| thms.iter().map(move |thm| (name, thm)))
     }
 
     // ---- theorems ----

@@ -21,6 +21,8 @@ compatibility, and argument type compatibility.
 - `crates/cetacea_wasm`: WebAssembly exports for checking, goal stepping, and
   proof explanations.
 - `web`: static browser UI.
+- `web2/game.html`: Number Worlds, a proof game that builds arithmetic from its
+  definitions (levels in `game/worlds`, guide in `docs/NUMBER_WORLDS.md`).
 - `docs/USAGE.md`: language and proving guide.
 - `docs/DESIGN_AND_CODE.md`: implementation and design guide.
 - `docs/DISCRETE_MATH_GAP_AUDIT.md`: curriculum coverage audit and staged
