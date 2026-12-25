@@ -61,6 +61,7 @@ pub struct RulesView {
     pub restricts_theorems: bool,
     pub deny_sorry: bool,
     pub deny_classical: bool,
+    pub arithmetic_by_hand: bool,
     pub advisory: bool,
 }
 
@@ -118,6 +119,7 @@ pub fn analyze(
         restricts_theorems: policy.restricts_theorems(),
         deny_sorry: policy.deny_sorry,
         deny_classical: policy.deny_classical,
+        arithmetic_by_hand: policy.arithmetic_by_hand,
         advisory: policy.advisory,
     });
     let mut theorems = Vec::new();
@@ -132,7 +134,7 @@ pub fn analyze(
             let text = source_lines(source, step.span.line, step.span.line);
             let after: Vec<GoalView> = step.after.iter().map(|g| result.render_goal(g)).collect();
             let before: Vec<GoalView> = step.before.iter().map(|g| result.render_goal(g)).collect();
-            let explanation = explain_step(&text, &before, &after);
+            let explanation = explain_step(&text, &before, &after, policy.arithmetic_by_hand);
             let kernel = result
                 .derivations
                 .get(name)
@@ -269,7 +271,7 @@ pub fn kernel_view(
 }
 
 /// One sentence about what a tactic did, from the goals before and after.
-fn explain_step(text: &str, before: &[GoalView], after: &[GoalView]) -> String {
+fn explain_step(text: &str, before: &[GoalView], after: &[GoalView], by_hand: bool) -> String {
     let head = text.split_whitespace().next().unwrap_or("");
     let rest = text
         .split_whitespace()
@@ -279,6 +281,20 @@ fn explain_step(text: &str, before: &[GoalView], after: &[GoalView]) -> String {
     let target = before.first().map(|g| g.target.as_str()).unwrap_or("");
     let next = after.first().map(|g| g.target.as_str()).unwrap_or("");
     let closed = after.len() < before.len();
+    // `rewrite e at h` and the like change a hypothesis, not the goal.
+    if let ("rewrite" | "rw" | "unfold" | "simp", Some((what, name))) =
+        (head, rest.rsplit_once(" at "))
+    {
+        let hyps = after.first().map_or(&[][..], |goal| &goal.hyps);
+        if let Some((_, formula)) = hyps.iter().find(|(n, _)| n == name) {
+            let action = match head {
+                "unfold" => format!("Unfold `{what}`"),
+                "simp" => "Simplify".to_string(),
+                _ => format!("Rewrite with `{what}`"),
+            };
+            return format!("{action} in `{name}`, which now says `{formula}`.");
+        }
+    }
     match head {
         "intro" | "intros" => {
             if let Some(goal) = after.first() {
@@ -328,8 +344,18 @@ fn explain_step(text: &str, before: &[GoalView], after: &[GoalView]) -> String {
         "left" => format!("Choose the left side of the disjunction and prove `{next}`."),
         "right" => format!("Choose the right side of the disjunction and prove `{next}`."),
         "cases" => format!("Case analysis on `{}`.", rest.trim_end_matches(" with")),
+        "induction" => {
+            let mut words = rest.split_whitespace();
+            format!(
+                "Induction on `{}`: prove the statement for each way to build it, assuming it for the smaller one.",
+                words.next().unwrap_or("")
+            )
+        }
         "obtain" => format!("Unpack `{}` into its parts.", rest),
         "exists" | "use" => format!("Use `{rest}` as the witness; now prove `{next}`."),
+        "refl" | "rfl" if by_hand => {
+            "Both sides are the same expression, so this goal is done.".to_string()
+        }
         "refl" | "rfl" => {
             "Both sides are equal after computation, so this goal is done.".to_string()
         }

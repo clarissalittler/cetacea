@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Number Worlds · Cetacea</title>
+    <link rel="stylesheet" href="./styles.css" />
+    <link rel="stylesheet" href="./game.css" />
+  </head>
+  <body>
+    <header class="topbar">
+      <a class="brand" href="#"><span class="brand-mark" aria-hidden="true">C</span>Number Worlds</a>
+      <span id="score" class="meta"></span>
+      <nav aria-label="Game">
+        <a href="#">Map</a>
+        <button id="openButton" title="Load proofs you saved earlier">Open proofs</button>
+        <button id="saveButton" title="Download your finished proofs, to keep or hand in">Save proofs</button>
+        <a href="./index.html">Editor</a>
+      </nav>
+      <input id="openFile" type="file" accept=".ctea,.txt,text/plain" hidden />
+    </header>
+    <p id="notice" class="notice" role="status" hidden></p>
+    <main id="page" tabindex="-1"><p class="loading">Loading the game…</p></main>
+    <dialog id="saveDialog" aria-labelledby="saveTitle">
+      <form method="dialog">
+        <h2 id="saveTitle">Save your proofs</h2>
+        <p id="saveSummary"></p>
+        <label>Your name, as it should appear on the file
+          <input id="playerName" autocomplete="name" maxlength="100" />
+        </label>
+        <p class="meta">Progress is also kept in this browser, but clearing its data would erase it. The file is your copy, and it can be opened here on another computer.</p>
+        <div class="row">
+          <button value="cancel" formnovalidate>Cancel</button>
+          <button value="save" class="primary">Download</button>
+        </div>
+      </form>
+    </dialog>
+    <noscript>The game needs JavaScript.</noscript>
+    <script type="module" src="./game.js"></script>
+  </body>
+</html>

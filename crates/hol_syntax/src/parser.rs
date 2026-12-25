@@ -1303,6 +1303,12 @@ impl<'a> Parser<'a> {
 
     fn parse_rel(&mut self) -> Result<Expr> {
         let lhs = self.parse_arith()?;
+        if self.eat(&Tok::Ne) {
+            let rhs = self.parse_arith()?;
+            let span = lhs.span().to(rhs.span());
+            let eq = Expr::Binary(BinOp::Eq, Box::new(lhs), Box::new(rhs), span);
+            return Ok(Expr::Not(Box::new(eq), span));
+        }
         let op = match self.peek() {
             Some(Token { tok: Tok::Eq, .. }) => Some(BinOp::Eq),
             Some(Token { tok: Tok::Le, .. }) => Some(BinOp::Le),
@@ -1343,14 +1349,30 @@ impl<'a> Parser<'a> {
     }
 
     fn parse_mul(&mut self) -> Result<Expr> {
-        let mut lhs = self.parse_app()?;
+        let mut lhs = self.parse_pow()?;
         while self.at(&Tok::Star) {
             self.pos += 1;
-            let rhs = self.parse_app()?;
+            let rhs = self.parse_pow()?;
             let span = lhs.span().to(rhs.span());
             lhs = Expr::Binary(BinOp::Mul, Box::new(lhs), Box::new(rhs), span);
         }
         Ok(lhs)
+    }
+
+    /// `a ^ n`, grouping to the right.
+    fn parse_pow(&mut self) -> Result<Expr> {
+        let base = self.parse_app()?;
+        if !self.eat(&Tok::Caret) {
+            return Ok(base);
+        }
+        let exponent = self.nested(|p| p.parse_pow())?;
+        let span = base.span().to(exponent.span());
+        Ok(Expr::Binary(
+            BinOp::Pow,
+            Box::new(base),
+            Box::new(exponent),
+            span,
+        ))
     }
 
     /// Application: `f(a, b)`, possibly repeated.
@@ -1377,7 +1399,9 @@ impl<'a> Parser<'a> {
             }
         }
         let mut head = self.parse_atom()?;
-        while self.at(&Tok::LParen) {
+        // A number is not a function: in `add_assoc a 1 (b + c)` the
+        // parenthesis starts the next argument.
+        while !matches!(head, Expr::Num(..)) && self.at(&Tok::LParen) {
             self.pos += 1;
             let mut args = Vec::new();
             if !self.at(&Tok::RParen) {

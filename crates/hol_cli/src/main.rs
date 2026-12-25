@@ -26,6 +26,8 @@ policy:
                              (names or `*` patterns such as `add_*`)
   --allow-theorems p,q       the only imported theorems that may be cited
                              (`--allow-theorems none` for no library at all)
+  --arithmetic-by-hand       `+`, `*` and other recursive functions do not
+                             compute; proofs cite their equations
   --advisory                 report tactic and theorem rules as warnings
 
 course sections:
@@ -91,6 +93,9 @@ fn describe_policy(policy: &Policy) -> Vec<String> {
     }
     if policy.deny_classical {
         flags.push("constructive only");
+    }
+    if policy.arithmetic_by_hand {
+        flags.push("arithmetic by hand");
     }
     if policy.advisory {
         flags.push("advisory (warnings only)");
@@ -181,6 +186,7 @@ fn run() -> ExitCode {
             "--deny-sorry" => flags.deny_sorry = true,
             "--deny-axioms" => flags.deny_axioms = true,
             "--deny-classical" => flags.deny_classical = true,
+            "--arithmetic-by-hand" => flags.arithmetic_by_hand = true,
             "--advisory" => flags.advisory = true,
             "--deny-tactics" => match list(args.next()) {
                 Some(items) => flags.deny_tactics.extend(items),

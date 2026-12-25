@@ -16,6 +16,7 @@ const PREC_NOT: u8 = 50;
 const PREC_REL: u8 = 60;
 const PREC_ADD: u8 = 70;
 const PREC_MUL: u8 = 80;
+const PREC_POW: u8 = 90;
 const PREC_APP: u8 = 100;
 const PREC_BINDER: u8 = 5;
 
@@ -42,6 +43,13 @@ struct Printer<'a> {
     out: String,
 }
 
+/// `Nat -> Nat -> Nat`: only this `pow` is written `^`, since the name is
+/// not reserved.
+pub(crate) fn is_nat_operation(ty: &Type) -> bool {
+    let nat = Type::con("Nat", vec![]);
+    *ty == Type::funs(&[nat.clone(), nat.clone()], nat)
+}
+
 fn infix_symbol(name: &str, ty: &Type) -> Option<(&'static str, u8, bool)> {
     // (symbol, precedence, right associative)
     Some(match name {
@@ -63,6 +71,7 @@ fn infix_symbol(name: &str, ty: &Type) -> Option<(&'static str, u8, bool)> {
         "add" => ("+", PREC_ADD, false),
         "sub" => ("-", PREC_ADD, false),
         "mul" => ("*", PREC_MUL, false),
+        "pow" if is_nat_operation(ty) => ("^", PREC_POW, true),
         "le" => ("<=", PREC_REL, false),
         "lt" => ("<", PREC_REL, false),
         _ => return None,

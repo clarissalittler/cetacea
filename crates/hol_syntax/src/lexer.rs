@@ -80,6 +80,8 @@ pub enum Tok {
     Bar,
     Dot,
     Star,
+    Caret,
+    Ne,
     /// `=>`
     FatArrow,
     /// `:=`
@@ -124,6 +126,8 @@ impl fmt::Display for Tok {
             Tok::Bar => "|",
             Tok::Dot => ".",
             Tok::Star => "*",
+            Tok::Caret => "^",
+            Tok::Ne => "≠",
             Tok::FatArrow => "=>",
             Tok::Define => ":=",
             Tok::Arrow => "->",
@@ -269,6 +273,8 @@ pub fn lex_line(number: u32, text: &str) -> Result<Vec<Token>, LexError> {
             (Tok::LeftArrow, 2)
         } else if rest.starts_with("<=") {
             (Tok::Le, 2)
+        } else if rest.starts_with("!=") {
+            (Tok::Ne, 2)
         } else if rest.starts_with("/\\") {
             (Tok::And, 2)
         } else if rest.starts_with("\\/") {
@@ -286,7 +292,11 @@ pub fn lex_line(number: u32, text: &str) -> Result<Vec<Token>, LexError> {
                 ';' => Tok::Semi,
                 '|' => Tok::Bar,
                 '.' => Tok::Dot,
-                '*' => Tok::Star,
+                '*' | '·' => Tok::Star,
+                '^' => Tok::Caret,
+                '≠' => Tok::Ne,
+                '≤' => Tok::Le,
+                '←' => Tok::LeftArrow,
                 '=' => Tok::Eq,
                 '+' => Tok::Plus,
                 '-' => Tok::Minus,
@@ -301,12 +311,6 @@ pub fn lex_line(number: u32, text: &str) -> Result<Vec<Token>, LexError> {
                 '∈' => Tok::Ident("in".to_string()),
                 '⊆' => Tok::Ident("subset".to_string()),
                 'λ' => Tok::Ident("fun".to_string()),
-                '≠' => {
-                    return Err(LexError {
-                        span: Span::point(number, col),
-                        message: "`≠` is not supported; write `not (a = b)`".to_string(),
-                    })
-                }
                 other => {
                     return Err(LexError {
                         span: Span::point(number, col),

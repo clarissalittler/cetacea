@@ -66,6 +66,11 @@ pub struct Policy {
     pub deny_axioms: bool,
     #[serde(default)]
     pub deny_classical: bool,
+    /// Recursive functions do not compute by themselves: `refl` compares
+    /// two sides as written, and a proof cites `add_zero` or `add_succ`
+    /// where it uses them. For teaching where arithmetic comes from.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub arithmetic_by_hand: bool,
     /// Tactics that may not be used, such as `simp` or `decide`.
     #[serde(default)]
     pub deny_tactics: Vec<String>,
@@ -168,6 +173,7 @@ impl Policy {
         self.deny_sorry |= other.deny_sorry;
         self.deny_axioms |= other.deny_axioms;
         self.deny_classical |= other.deny_classical;
+        self.arithmetic_by_hand |= other.arithmetic_by_hand;
         union(&mut self.deny_tactics, &other.deny_tactics);
         union(&mut self.deny_theorems, &other.deny_theorems);
         self.allow_tactics = match (self.allow_tactics.take(), &other.allow_tactics) {
@@ -196,6 +202,7 @@ impl Policy {
         self.deny_sorry |= parent.deny_sorry;
         self.deny_axioms |= parent.deny_axioms;
         self.deny_classical |= parent.deny_classical;
+        self.arithmetic_by_hand |= parent.arithmetic_by_hand;
         self.advisory |= parent.advisory;
         self.additional_theorem_lists
             .extend(parent.additional_theorem_lists.iter().cloned());

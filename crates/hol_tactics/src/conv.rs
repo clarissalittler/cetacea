@@ -25,6 +25,59 @@ pub struct Rule {
     /// `|- lhs = rhs`, possibly with hypotheses (for local equations) and
     /// metavariables (for quantified or schematic equations).
     pub thm: Thm,
+    /// The two sides differ only in the order of their variables, as in
+    /// `a + b = b + a`. The simplifier uses such a rule only when it
+    /// makes a term smaller in a fixed order, or it would never stop.
+    pub permutes: bool,
+}
+
+/// The metavariables of a term, one entry per occurrence, left to right,
+/// and the term's shape with every metavariable blanked out.
+fn shape(t: &Term, metas: &mut Vec<Name>, out: &mut Vec<Option<Term>>) {
+    match t.view() {
+        TermView::App(f, x) => {
+            out.push(None);
+            shape(f, metas, out);
+            shape(x, metas, out);
+        }
+        TermView::Free(name, _) if is_meta_name(name) => {
+            metas.push(name.clone());
+            out.push(None);
+        }
+        _ => out.push(Some(t.clone())),
+    }
+}
+
+fn permutes(lhs: &Term, rhs: &Term) -> bool {
+    let (mut left, mut right) = (Vec::new(), Vec::new());
+    let (mut left_shape, mut right_shape) = (Vec::new(), Vec::new());
+    shape(lhs, &mut left, &mut left_shape);
+    shape(rhs, &mut right, &mut right_shape);
+    if left == right || left_shape != right_shape {
+        return false;
+    }
+    left.sort();
+    right.sort();
+    left == right
+}
+
+fn size(t: &Term) -> usize {
+    match t.as_app() {
+        Some((f, x)) => size(f) + size(x),
+        None => 1,
+    }
+}
+
+/// The order that decides when a permuting rule applies: compare the
+/// arguments from left to right, smaller terms first.
+fn before(a: &Term, b: &Term) -> bool {
+    let ((_, left), (_, right)) = (a.strip_app(), b.strip_app());
+    for (x, y) in left.iter().zip(&right) {
+        if x != y {
+            return (size(x), x) < (size(y), y);
+        }
+    }
+    false
 }
 
 impl Rule {
@@ -51,9 +104,10 @@ impl Rule {
             let meta = subst.fresh_meta(binder.as_str(), ty.clone());
             thm = forall_elim(&thm, &meta).ok()?;
         }
-        let (lhs, _) = thm.concl().dest_eq()?;
+        let (lhs, rhs) = thm.concl().dest_eq()?;
         Some(Rule {
             name: name.to_string(),
+            permutes: permutes(lhs, rhs),
             lhs: lhs.clone(),
             thm,
         })
@@ -68,13 +122,26 @@ pub struct Rules {
 impl Rules {
     /// Every definition, recursive-function equation, and the set
     /// comprehension principle: the rules that define computation.
+    ///
+    /// When the environment asks for arithmetic by hand, the equations of
+    /// recursive functions and the facts about `succ` are left out, so
+    /// `refl` closes `0 + n = n` only after the student has rewritten it
+    /// to `n = n`.
     pub fn definitional(env: &Env, subst: &mut Subst) -> Rules {
         // Building the rule table derives a few hundred helper theorems;
         // they are setup, not part of the step a recording describes.
-        hol_kernel::record::paused(|| Rules::build_definitional(env, subst))
+        let recursion = !env.computes_by_hand();
+        hol_kernel::record::paused(|| Rules::build_definitional(env, subst, recursion))
     }
 
-    fn build_definitional(env: &Env, subst: &mut Subst) -> Rules {
+    /// The definitional rules with recursion included whatever the
+    /// environment says: what `decide` and the search for counterexamples
+    /// evaluate with.
+    pub fn evaluating(env: &Env, subst: &mut Subst) -> Rules {
+        hol_kernel::record::paused(|| Rules::build_definitional(env, subst, true))
+    }
+
+    fn build_definitional(env: &Env, subst: &mut Subst, recursion: bool) -> Rules {
         let mut rules = Vec::new();
         for def in env.defs() {
             if !env.is_transparent(&def.name) {
@@ -85,7 +152,7 @@ impl Rules {
             }
         }
         // Registered lemmas: schematize their parameters first.
-        for info in env.simp_lemmas() {
+        for info in env.simp_lemmas().filter(|_| recursion) {
             let Ok((thm, _, _)) = crate::unify::schematize(
                 subst,
                 &info.thm,
@@ -99,11 +166,18 @@ impl Rules {
             }
         }
         for (name, thm) in crate::simp_rules::datatype_rules(env) {
+            if !recursion && (name.starts_with("Nat.") || name == "succ.inj") {
+                continue;
+            }
             if let Some(rule) = Rule::from_thm(subst, &thm, &name, true) {
                 rules.push(rule);
             }
         }
-        for thm in env.all_equations() {
+        for (function, thm) in env.all_equations() {
+            // Projections of a pair are not arithmetic.
+            if !recursion && !matches!(function.as_str(), "fst" | "snd") {
+                continue;
+            }
             if let Some(rule) = Rule::from_thm(subst, thm, "equation", true) {
                 rules.push(rule);
             }
@@ -254,7 +328,7 @@ pub(crate) fn rewrite_root(subst: &Subst, rules: &Rules, t: &Term) -> Option<Thm
         let Some((lhs, rhs)) = thm.concl().dest_eq() else {
             continue;
         };
-        if lhs != t || rhs == t {
+        if lhs != t || rhs == t || (rule.permutes && !before(rhs, lhs)) {
             continue;
         }
         if rule.name.ends_with(".inj") {

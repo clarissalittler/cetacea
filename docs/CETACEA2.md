@@ -248,6 +248,29 @@ its examples has a link that opens it in the editor, and
 `scripts/check_tutorial.py` (run in CI) checks every example and every
 quoted error against the checker.
 
+### Number Worlds
+
+`web2/game.html` is a game in the style of the Natural Number Game: 83
+levels that build arithmetic from `0`, `succ` and the equations for `+`
+and `*`. The player types one tactic at a time. See
+[NUMBER_WORLDS.md](NUMBER_WORLDS.md) for how to assign, grade and extend
+it.
+
+## Arithmetic by hand
+
+Normally `refl` and `simp` compute, so `0 + n = n` is proved by `refl`.
+With `--arithmetic-by-hand` (or `"arithmetic_by_hand": true` in a course
+section or an assignment policy) they do not: `refl` compares the two
+sides as written, and a proof cites the equations it uses, as in `rewrite
+add_succ`. `std/numbers.ctea` states those equations the way the CS 250
+notes do. `decide` still evaluates closed statements.
+
+In this mode `rewrite` changes the first match in reading order.
+
+```sh
+cargo run -p hol_cli -- --arithmetic-by-hand FILE.ctea
+```
+
 ## Countermodel feedback
 
 When a proof fails, the new checker can search small first-order worlds.
@@ -293,6 +316,13 @@ arithmetic axiom: use a standalone file or only the axiom-free `prop`,
 `modular`, `fun`, `list` (polymorphic `List A`), `finite`, `card`. Import
 all of them with `import ../std/prelude.ctea` from a file next to the
 repo, or `import std/prelude.ctea` in the browser.
+
+`numbers` is separate from the rest: it holds only the defining equations
+of arithmetic, for proving everything else by hand, and defines `pow`,
+which `a ^ n` stands for. Import it on its own.
+
+Besides the connectives, `≠` (or `!=`), `≤`, `·` and `←` are accepted for
+`not a = b`, `<=`, `*` and `<-`.
 
 ### Counting
 

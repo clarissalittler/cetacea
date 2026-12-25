@@ -694,7 +694,7 @@ impl<'e> Elab<'e> {
                 let t = self.app(&subset, &a, span)?;
                 self.app(&t, &b, span)
             }
-            BinOp::Add | BinOp::Mul | BinOp::Sub | BinOp::Le | BinOp::Lt => {
+            BinOp::Add | BinOp::Mul | BinOp::Sub | BinOp::Pow | BinOp::Le | BinOp::Lt => {
                 if self.tier() < Tier::FolNat {
                     return Err(Diagnostic::new(
                         span,
@@ -706,10 +706,26 @@ impl<'e> Elab<'e> {
                     BinOp::Add => "add",
                     BinOp::Mul => "mul",
                     BinOp::Sub => "sub",
+                    BinOp::Pow => "pow",
                     BinOp::Le => "le",
                     _ => "lt",
                 };
+                // Powers are defined in the library, not built in.
+                if op == BinOp::Pow && self.env.constant(name).is_none() {
+                    return Err(Diagnostic::new(
+                        span,
+                        "the operator `^` needs the function `pow`".to_string(),
+                    )
+                    .note("add `import std/numbers.ctea` at the top of the file"));
+                }
                 let f = self.builtin(name, span)?;
+                if op == BinOp::Pow && !crate::print::is_nat_operation(f.ty()) {
+                    return Err(Diagnostic::new(
+                        span,
+                        "`^` works only when `pow` takes two natural numbers and returns one"
+                            .to_string(),
+                    ));
+                }
                 let nat = f.ty().as_fun().map(|(d, _)| d.clone()).unwrap();
                 let a = self.expr(scope, lhs, Some(&nat))?;
                 let b = self.expr(scope, rhs, Some(&nat))?;

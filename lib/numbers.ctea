@@ -1,0 +1,106 @@
+-- The starting point of the Number Worlds game (`web2/game.html`): the
+-- defining equations of arithmetic, stated the way the CS 250 notes state
+-- them, with recursion on the second argument. Everything else in the
+-- game is proved from these by the player.
+--
+-- Import this file on its own. It is not part of the prelude, whose
+-- `nat` library already proves most of what the game asks for.
+
+mode constructive
+
+theorem add_zero (a : Nat) : a + 0 = a := by
+  refl
+
+theorem add_succ (a b : Nat) : a + succ(b) = succ(a + b) := by
+  refl
+
+theorem mul_zero (a : Nat) : a * 0 = 0 := by
+  refl
+
+theorem numbers_add_comm (a b : Nat) : a + b = b + a := by
+  induction a with
+  | zero =>
+      refl
+  | succ k ih =>
+      simp
+      exact ih
+
+theorem mul_succ (a b : Nat) : a * succ(b) = a * b + a := by
+  simp
+  exact numbers_add_comm
+
+defrec pow (a n : Nat) : Nat on n
+| zero => 1
+| succ k => pow(a, k) * a
+
+theorem pow_zero (a : Nat) : a ^ 0 = 1 := by
+  refl
+
+theorem pow_succ (a n : Nat) : a ^ succ(n) = a ^ n * a := by
+  refl
+
+theorem succ_inj (a b : Nat) : succ(a) = succ(b) -> a = b := by
+  intro h
+  simp at h
+  exact h
+
+theorem pred_succ (a : Nat) : pred(succ(a)) = a := by
+  refl
+
+theorem zero_ne_succ (a : Nat) : 0 ≠ succ(a) := by
+  intro h
+  simp at h
+  exact h
+
+theorem eq_symm (a b : Nat) : a = b -> b = a := by
+  intro h
+  rewrite -> h
+  refl
+
+-- `a <= b` means that adding something to `a` gives `b`.
+theorem numbers_le_add (a : Nat) : forall c : Nat, a <= a + c := by
+  induction a with
+  | zero =>
+      intro c
+      simp
+      trivial
+  | succ k ih =>
+      intro c
+      simp
+      exact ih c
+
+theorem numbers_le_witness (a : Nat) : forall b : Nat, a <= b -> exists c : Nat, b = a + c := by
+  induction a with
+  | zero =>
+      intro b
+      intro h
+      exists b
+      refl
+  | succ k ih =>
+      intro b
+      cases b with
+      | zero =>
+          intro h
+          simp at h
+          contradiction
+      | succ m =>
+          intro h
+          simp at h
+          obtain c hc := ih m h
+          exists c
+          rewrite -> hc
+          refl
+
+theorem le_def (a b : Nat) : a <= b <-> (exists c : Nat, b = a + c) := by
+  split
+  intro h
+  exact numbers_le_witness {a := a} b h
+  intro h
+  obtain c hc := h
+  rewrite -> hc
+  exact numbers_le_add {a := a} c
+
+-- The words the course uses about whole numbers.
+def Even (n : Nat) : Prop := exists k : Nat, n = 2 * k
+def Odd (n : Nat) : Prop := exists k : Nat, n = 2 * k + 1
+def Divides (d n : Nat) : Prop := exists k : Nat, n = d * k
