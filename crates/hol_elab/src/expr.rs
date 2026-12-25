@@ -724,7 +724,13 @@ impl<'e> Elab<'e> {
                 let t = self.app(&subset, &a, span)?;
                 self.app(&t, &b, span)
             }
-            BinOp::Add | BinOp::Mul | BinOp::Sub | BinOp::Pow | BinOp::Le | BinOp::Lt => {
+            BinOp::Add
+            | BinOp::Mul
+            | BinOp::Sub
+            | BinOp::Div
+            | BinOp::Pow
+            | BinOp::Le
+            | BinOp::Lt => {
                 if self.tier() < Tier::FolNat {
                     return Err(Diagnostic::new(
                         span,
@@ -736,6 +742,7 @@ impl<'e> Elab<'e> {
                     BinOp::Add => "add",
                     BinOp::Mul => "mul",
                     BinOp::Sub => "sub",
+                    BinOp::Div => "div",
                     BinOp::Pow => "pow",
                     BinOp::Le => "le",
                     _ => "lt",
@@ -748,8 +755,17 @@ impl<'e> Elab<'e> {
                     } else {
                         &[lhs, rhs]
                     };
-                    let ty = self.operand_type(scope, operands, expected);
-                    if let Some(numbers) = self.other_number_type(Some(&ty)) {
+                    let mut ty = self.operand_type(scope, operands, expected);
+                    if op == BinOp::Div && expected.is_none() {
+                        let own = self
+                            .own_type(scope, lhs)
+                            .or_else(|| self.own_type(scope, rhs));
+                        ty = own.unwrap_or_else(|| Type::con("Real", vec![]));
+                    }
+                    let numbers = self
+                        .other_number_type(Some(&ty))
+                        .filter(|name| op != BinOp::Div || *name == "Real");
+                    if let Some(numbers) = numbers {
                         let f = self.builtin(&format!("{numbers}.{operation}"), span)?;
                         let a = self.expr(scope, lhs, Some(&ty))?;
                         let t = self.app(&f, &a, span)?;
@@ -759,6 +775,13 @@ impl<'e> Elab<'e> {
                         let b = self.expr(scope, rhs, Some(right))?;
                         return self.app(&t, &b, span);
                     }
+                }
+                if op == BinOp::Div {
+                    return Err(Diagnostic::new(
+                        span,
+                        "`/` divides real numbers".to_string(),
+                    )
+                    .note("import `std/reals.ctea` for those; for integers, `div(a, b)` and `mod(a, b)` are the quotient and remainder"));
                 }
                 let name = operation;
                 // Powers are defined in the library, not built in.
@@ -829,6 +852,10 @@ impl<'e> Elab<'e> {
                 return ty;
             }
         }
+        // `1 / 2` can only be a real number.
+        if self.is_number_type("Real") && operands.iter().any(|e| has_fraction(e)) {
+            return Type::con("Real", vec![]);
+        }
         if operands.iter().any(|e| has_negative(e)) {
             for name in crate::num::NUMBER_TYPES {
                 if self.is_number_type(name) {
@@ -843,7 +870,7 @@ impl<'e> Elab<'e> {
         match expr {
             Expr::Num(..) => None,
             Expr::Neg(inner, _) => self.own_type(scope, inner),
-            Expr::Binary(BinOp::Add | BinOp::Sub | BinOp::Mul, a, b, _) => {
+            Expr::Binary(BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div, a, b, _) => {
                 self.own_type(scope, a).or_else(|| self.own_type(scope, b))
             }
             Expr::Binary(BinOp::Pow, a, _, _) => self.own_type(scope, a),
@@ -902,7 +929,20 @@ impl<'e> Elab<'e> {
 fn is_calculation(e: &Expr) -> bool {
     match e {
         Expr::Num(..) | Expr::Neg(..) => true,
-        Expr::Binary(op, ..) => matches!(op, BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Pow),
+        Expr::Binary(op, ..) => matches!(
+            op,
+            BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Pow
+        ),
+        _ => false,
+    }
+}
+
+/// Whether a fraction appears in a calculation.
+fn has_fraction(e: &Expr) -> bool {
+    match e {
+        Expr::Neg(inner, _) => has_fraction(inner),
+        Expr::Binary(BinOp::Div, ..) => true,
+        Expr::Binary(_, a, b, _) if is_calculation(e) => has_fraction(a) || has_fraction(b),
         _ => false,
     }
 }

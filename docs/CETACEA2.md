@@ -422,15 +422,39 @@ difference: `x - y + y = x`. Products of unknowns need a lemma, such as
 `Divides(d, n)`, `Even(n)` and `Odd(n)` are `exists` statements, opened
 with `obtain` and proved by naming a witness. `div(n, d)` and `mod(n, d)`
 are the quotient and remainder for `0 < d`, with `0 <= mod(n, d) < d` even
-when `n` is negative, and `arith` knows that. `divides_iff_mod` and
-`cong_iff_mod` go between the two views, where `Cong(d, x, y)` says that
-`d` divides `x - y`. `Remainders(d)` is the set of possible remainders,
+when `n` is negative, and `arith` knows that. `divides_iff_mod` goes
+between the two views. `Cong(d, x, y)` says that `d` divides `x - y`. `Remainders(d)` is the set of possible remainders,
 and `card_remainders` counts them.
 
 `Prime(p)` says that `1 < p` and the only positive divisors are `1` and
 `p`. `prime_divisor` gives every integer above 1 a prime divisor.
 `examples/integers.ctea` ends with Euclid's proof that there is always a
 larger prime.
+
+### Real numbers
+
+`std/reals.ctea` has the type `Real`, with the same symbols and also `/`.
+There is no construction of the reals behind it. The file assumes the
+properties a textbook lists (an ordered field where every nonempty set
+with an upper bound has a least one, and that `floor` rounds down) and
+proves everything else, so a theorem about real numbers is reported as
+`accepted theorem t (constructive; axioms: the real numbers)`.
+
+`arith` works on real numbers, including division by a number that is
+known not to be zero: `x / 2 + x / 2 = x`. For a quotient of unknowns,
+`Real.div_spec` says that `y * (x / y) = x` when `y` is not 0.
+`decide` cannot compute with real numbers; use `arith` for `1 / 2 < 1`.
+
+| Name | Meaning |
+| --- | --- |
+| `Real.ofInt(n)`, `Real.of(n)` | an integer or a natural number as a real number |
+| `floor(x)`, `ceiling(x)` | integers; prove what they are with `floor_unique` and `ceiling_unique` |
+| `Rational(x)`, `Irrational(x)` | whether `x` is a quotient of integers |
+| `Real.sqrt_exists` | a nonnegative number has a square root |
+| `irrational_exists` | there is a number whose square is 2, and it is irrational |
+| `Real.mul_pos`, `Real.le_mul_left`, `Real.square_nonneg` | the order and products |
+
+`examples/reals.ctea` has examples of each.
 
 ### Languages and regular expressions
 

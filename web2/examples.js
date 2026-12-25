@@ -652,6 +652,62 @@ theorem order_matters
 `,
   },
   {
+    name: "Real numbers",
+    source: `logic hol
+
+import std/reals.ctea
+
+-- Real numbers: fractions, order, rounding, and irrational numbers.
+-- The library assumes the textbook properties of the reals, and every
+-- theorem here says that it uses them.
+
+theorem fractions : 1 / 2 + 1 / 3 = 5 / 6 := by
+  arith
+
+theorem midpoint (x y : Real) : x < y -> x < (x + y) / 2 /\\ (x + y) / 2 < y := by
+  arith
+
+-- A square is never negative, applied to \`x - y\`.
+theorem twice_product (x y : Real) : 2 * x * y <= x^2 + y^2 := by
+  have square := Real.square_nonneg {x := x - y}
+  arith
+
+-- Two functions that undo each other.
+def toFahrenheit (c : Real) : Real := 9 * c / 5 + 32
+def toCelsius (f : Real) : Real := 5 * (f - 32) / 9
+
+theorem round_trip (c : Real) : toCelsius(toFahrenheit(c)) = c := by
+  unfold toCelsius
+  unfold toFahrenheit
+  arith
+
+-- \`floor\` rounds down, also below zero. To show what it is, check the two
+-- inequalities.
+theorem floor_example : floor(-7 / 2) = -4 := by
+  apply floor_unique
+  arith
+  arith
+
+-- A rational number plus an irrational one is irrational.
+theorem rational_plus_irrational (q x : Real)
+  : Rational(q) -> Irrational(x) -> Irrational(q + x) := by
+  intro hq
+  intro hx
+  intro sum
+  apply hx
+  have same : x = q + x - q := by
+    arith
+  rewrite -> same
+  exact rational_sub sum hq
+
+-- The square root of 2 exists, and it is not a fraction.
+theorem root_two : exists x : Real, 0 <= x /\\ x * x = 2 /\\ Irrational(x) := by
+  obtain x hx := irrational_exists
+  exists x
+  auto
+`,
+  },
+  {
     name: "Classical reasoning",
     source: `-- Constructive mode rejects excluded middle; classical mode allows it.
 

@@ -80,6 +80,7 @@ pub enum Tok {
     Bar,
     Dot,
     Star,
+    Slash,
     Caret,
     Ne,
     /// `=>`
@@ -144,6 +145,7 @@ impl fmt::Display for Tok {
             Tok::Bar => "|",
             Tok::Dot => ".",
             Tok::Star => "*",
+            Tok::Slash => "/",
             Tok::Caret => "^",
             Tok::Ne => "≠",
             Tok::FatArrow => "=>",
@@ -320,6 +322,7 @@ pub fn lex_line(number: u32, text: &str) -> Result<Vec<Token>, LexError> {
                 '|' => Tok::Bar,
                 '.' => Tok::Dot,
                 '*' | '·' => Tok::Star,
+                '/' => Tok::Slash,
                 '^' => Tok::Caret,
                 '≠' => Tok::Ne,
                 '≤' => Tok::Le,

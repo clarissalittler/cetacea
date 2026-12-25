@@ -716,6 +716,17 @@ impl<'a> Arith<'a> {
                 let step = t.lemmas.get("neg_succ", &[a])?;
                 return self.after(index, step);
             }
+            // Another inclusion, such as of the integers in the reals.
+            let (inner, parts) = a.strip_app();
+            if let Some((name, _)) = inner.as_const() {
+                let lemma = format!("push_{name}");
+                if t.lemmas.has(&lemma) {
+                    let step = t.lemmas.get(&lemma, &parts)?;
+                    if step.concl().dest_eq().is_some_and(|(l, _)| l == e) {
+                        return self.after(index, step);
+                    }
+                }
+            }
             // The inclusion of a sum is the sum of the inclusions.
             if t.inject.as_ref() == Some(f) {
                 for (op, name) in [(&self.num.add, "num_add"), (&self.num.mul, "num_mul")] {

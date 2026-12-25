@@ -131,6 +131,7 @@ fn infix_symbol(name: &str, ty: &Type) -> Option<(&'static str, u8, bool)> {
         "add" => ("+", PREC_ADD, false),
         "sub" => ("-", PREC_ADD, false),
         "mul" => ("*", PREC_MUL, false),
+        "div" if other_numbers.is_some() => ("/", PREC_MUL, false),
         "pow" if other_numbers.is_some() || is_nat_operation(ty) => ("^", PREC_POW, true),
         "le" => ("<=", PREC_REL, false),
         "lt" => ("<", PREC_REL, false),

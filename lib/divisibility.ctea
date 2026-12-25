@@ -535,22 +535,6 @@ theorem cong_mod (n d : Int) : 0 < d -> Cong(d, n, mod(n, d)) := by
   exists div(n, d)
   arith
 
--- Congruent means having the same remainder.
-theorem cong_iff_mod (d x y : Int) : 0 < d -> (Cong(d, x, y) <-> mod(x, d) = mod(y, d)) := by
-  intro h
-  have sx := div_mod {n := x} h
-  have sy := div_mod {n := y} h
-  split
-  intro hc
-  obtain k hk := hc
-  apply mod_unique {q := div(y, d) + k}
-  exact sy.right.left
-  exact sy.right.right
-  arith
-  intro same
-  exists div(x, d) - div(y, d)
-  arith
-
 -- Even and odd.
 theorem even_or_odd (n : Int) : Even(n) \/ Odd(n) := by
   have spec : mod(n, 2) = 0 \/ mod(n, 2) = 1 := by

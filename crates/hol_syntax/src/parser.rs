@@ -1358,8 +1358,13 @@ impl<'a> Parser<'a> {
         let mut lhs = self.parse_pow()?;
         while let Some(token) = self.peek() {
             let operator = token.span;
+            let mut op = BinOp::Mul;
             let set = match token.tok {
                 Tok::Star => None,
+                Tok::Slash => {
+                    op = BinOp::Div;
+                    None
+                }
                 Tok::Cap => Some("inter"),
                 Tok::SetMinus => Some("diff"),
                 Tok::Times => Some("prod"),
@@ -1371,7 +1376,7 @@ impl<'a> Parser<'a> {
                 Some(name) => set_operation(Ident::new(name, operator), vec![lhs, rhs]),
                 None => {
                     let span = lhs.span().to(rhs.span());
-                    Expr::Binary(BinOp::Mul, Box::new(lhs), Box::new(rhs), span)
+                    Expr::Binary(op, Box::new(lhs), Box::new(rhs), span)
                 }
             };
         }

@@ -125,6 +125,9 @@ pub const NUMBER_TYPES: [&str; 2] = ["Int", "Real"];
 pub fn number_operation(name: &str) -> Option<(&str, &str)> {
     let (ty, op) = name.split_once('.')?;
     let known = NUMBER_TYPES.contains(&ty)
-        && matches!(op, "add" | "sub" | "mul" | "neg" | "pow" | "le" | "lt");
+        && matches!(
+            op,
+            "add" | "sub" | "mul" | "div" | "neg" | "pow" | "le" | "lt"
+        );
     known.then_some((ty, op))
 }

@@ -246,7 +246,16 @@ impl Decl {
                     details.push("uses sorry".to_string());
                 }
                 if !self.axioms.is_empty() {
-                    details.push(format!("axioms: {}", self.axioms.join(", ")));
+                    // The axioms of the real numbers come as a set.
+                    let (reals, mut names): (Vec<String>, Vec<String>) = self
+                        .axioms
+                        .iter()
+                        .cloned()
+                        .partition(|name| name.starts_with("Real."));
+                    if !reals.is_empty() {
+                        names.push("the real numbers".to_string());
+                    }
+                    details.push(format!("axioms: {}", names.join(", ")));
                 }
                 let label = match self.status {
                     DeclStatus::Accepted => "accepted",

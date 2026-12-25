@@ -88,5 +88,6 @@ await run("30 * 30 computed (over depth cap)", "logic fol_nat\ntheorem t : 30 * 
 await run("graphs with named edges", readFileSync(join(root, "examples/multigraphs.ctea"), "utf8"), {}, (r) => r.ok === true || firstErr(r));
 await run("integers and primes", readFileSync(join(root, "examples/integers.ctea"), "utf8"), {}, (r) => r.ok === true || firstErr(r));
 await run("languages", readFileSync(join(root, "examples/languages.ctea"), "utf8"), {}, (r) => r.ok === true || firstErr(r));
+await run("real numbers", readFileSync(join(root, "examples/reals.ctea"), "utf8"), {}, (r) => r.ok === true || firstErr(r));
 await run("counting and probability", readFileSync(join(root, "examples/combinatorics.ctea"), "utf8"), {}, (r) => r.ok === true || firstErr(r));
 process.exit(failures ? 1 : 0);
