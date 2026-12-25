@@ -1,0 +1,34 @@
+logic hol
+import std/choose.ctea
+
+-- A recurrence may use the two values before it.
+defrec fib (n : Nat) : Nat on n
+| 0 => 0
+| 1 => 1
+| k + 2 => fib(k) + fib(k + 1)
+
+theorem fib_ten : fib(10) = 55 := by
+  decide
+
+-- `strong_induction` assumes the statement for every smaller number.
+theorem fib_lt_pow (n : Nat) : fib(n) < 2 ^ n := by
+  strong_induction n with ih
+  cases n with
+  | zero => decide
+  | succ m =>
+      cases m with
+      | zero => decide
+      | succ k =>
+          have a : fib(k) < 2 ^ k := by
+            apply ih
+            arith
+          have b : fib(k + 1) < 2 ^ (k + 1) := by
+            apply ih
+            arith
+          have step : fib(k + 2) = fib(k) + fib(k + 1) := by
+            refl
+          show fib(k + 2) < 2 ^ (k + 2)
+          rewrite -> step
+          simp at b
+          simp
+          arith

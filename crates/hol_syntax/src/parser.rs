@@ -425,11 +425,7 @@ fn parse_defrec(lines: &[Line], span: Span) -> Result<Command> {
     for tokens in arm_tokens {
         let arm_span = tokens[0].span.to(tokens[tokens.len() - 1].span);
         let mut p = Parser::new(&tokens[1..], arm_span);
-        let ctor = p.ident("a constructor name")?;
-        let mut binders = Vec::new();
-        while !p.at(&Tok::FatArrow) {
-            binders.push(p.ident("a binder name or `=>`")?);
-        }
+        let (ctor, binders) = p.parse_rec_pattern()?;
         p.expect(&Tok::FatArrow)?;
         let body = p.parse_expr()?;
         p.finish()?;
@@ -525,8 +521,29 @@ pub fn parse_block(lines: &[Line], start: usize, base: u32) -> Result<(Vec<Tacti
                     binders.push(p.ident("a binder name or `=>`")?);
                 }
                 p.expect(&Tok::FatArrow)?;
-                p.finish()?;
                 i += 1;
+                if !p.done() {
+                    // `| zero => refl`: the whole body is on the line.
+                    let rest = &header[1 + p.pos..];
+                    let line = Line {
+                        tokens: rest.to_vec(),
+                        ..arm_line.clone()
+                    };
+                    let (mut body, _) = parse_block(std::slice::from_ref(&line), 0, line.indent)?;
+                    if i < lines.len() && lines[i].indent > base {
+                        let body_base = lines[i].indent;
+                        let (more, next) = parse_block(lines, i, body_base)?;
+                        body.extend(more);
+                        i = next;
+                    }
+                    arms.push(CaseArm {
+                        ctor,
+                        binders,
+                        body,
+                        span: arm_span,
+                    });
+                    continue;
+                }
                 if i >= lines.len() || lines[i].indent <= base {
                     return err(
                         arm_span,
@@ -880,6 +897,14 @@ fn parse_tactic_line(tokens: &[Token], span: Span) -> Result<TacticKind> {
             }
         }
         "show" => TacticKind::Show(p.parse_expr()?),
+        "strong_induction" => {
+            let var = p.ident("a variable to induct on")?;
+            let ih = match p.eat_ident("with") {
+                true => p.ident("a name for the induction hypothesis")?,
+                false => Ident::new("ih", head.span),
+            };
+            TacticKind::StrongInduction { var, ih }
+        }
         "funext" => TacticKind::Funext(p.ident("a variable name")?),
         "obtain" => {
             let mut names = Vec::new();
@@ -933,6 +958,7 @@ pub const TACTIC_NAMES: &[&str] = &[
     "simp",
     "cases",
     "induction",
+    "strong_induction",
     "exfalso",
     "contradiction",
     "by_cases",
@@ -1653,6 +1679,40 @@ impl<'a> Parser<'a> {
         let body = self.parse_expr()?;
         let span = start.to(body.span());
         Ok(Expr::Binder(kind, binders, Box::new(body), span))
+    }
+
+    /// The left side of a `defrec` arm: `succ k`, or a pattern written
+    /// with numbers, as `0`, `1`, `k + 1` and `k + 2`. The last three
+    /// are the constructors `1`, `succ` and `+2`.
+    fn parse_rec_pattern(&mut self) -> Result<(Ident, Vec<Ident>)> {
+        if let Some(Token {
+            tok: Tok::Num(n),
+            span,
+        }) = self.peek().cloned()
+        {
+            self.pos += 1;
+            return match n {
+                0 => Ok((Ident::new("zero", span), Vec::new())),
+                1 => Ok((Ident::new("1", span), Vec::new())),
+                _ => err(span, "a case can be `0`, `1`, `k + 1` or `k + 2`"),
+            };
+        }
+        let ctor = self.ident("a constructor name")?;
+        if self.eat(&Tok::Plus) {
+            let span = ctor.span;
+            let name = match self.peek().map(|t| &t.tok) {
+                Some(Tok::Num(1)) => "succ",
+                Some(Tok::Num(2)) => "+2",
+                _ => return err(span, "a case can be `0`, `1`, `k + 1` or `k + 2`"),
+            };
+            self.pos += 1;
+            return Ok((Ident::new(name, span), vec![ctor]));
+        }
+        let mut binders = Vec::new();
+        while !self.at(&Tok::FatArrow) {
+            binders.push(self.ident("a binder name or `=>`")?);
+        }
+        Ok((ctor, binders))
     }
 
     // ---- proof expressions ----

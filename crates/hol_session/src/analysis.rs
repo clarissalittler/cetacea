@@ -351,6 +351,10 @@ fn explain_step(text: &str, before: &[GoalView], after: &[GoalView], by_hand: bo
                 words.next().unwrap_or("")
             )
         }
+        "strong_induction" => format!(
+            "Strong induction on `{}`: prove the statement, assuming it for every smaller number.",
+            rest.split_whitespace().next().unwrap_or("")
+        ),
         "obtain" => format!("Unpack `{}` into its parts.", rest),
         "exists" | "use" => format!("Use `{rest}` as the witness; now prove `{next}`."),
         "refl" | "rfl" if by_hand => {

@@ -539,3 +539,41 @@ theorem Nat.arith_fact_pred (a : Nat) : (a = 0 /\ pred(a) = 0) \/ a = add(pred(a
   | succ k =>
       right
       refl
+
+-- What the tactic `strong_induction` applies.
+theorem Nat.arith_below (P : Nat -> Prop) (n : Nat)
+  : (forall k : Nat, (forall m : Nat, lt(m, k) -> P(m)) -> P(k))
+    -> forall m : Nat, lt(m, n) -> P(m) := by
+  intro step
+  induction n with
+  | zero =>
+      intro m
+      intro h
+      cases Nat.arith_total {a := 0} m with
+      | left up =>
+          exfalso
+          have h2 : le(add(m, 1), 0) := Nat.arith_lt_iff_le.left h
+          simp at h2
+          exact h2
+      | right down =>
+          exfalso
+          simp at down
+          exact down
+  | succ j ih =>
+      intro m
+      intro h
+      apply step
+      intro i
+      intro hi
+      apply ih i
+      rewrite -> Nat.arith_lt_iff_le
+      have h2 : le(add(m, 1), succ(j)) := Nat.arith_lt_iff_le.left h
+      have h3 : le(add(i, 1), m) := Nat.arith_lt_iff_le.left hi
+      simp at h2
+      exact Nat.arith_le_trans h3 h2
+
+theorem Nat.arith_strong (P : Nat -> Prop) (n : Nat)
+  : (forall k : Nat, (forall m : Nat, lt(m, k) -> P(m)) -> P(k)) -> P(n) := by
+  intro step
+  apply step
+  exact Nat.arith_below {P := P; n := n} step

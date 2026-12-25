@@ -727,4 +727,181 @@ theorem dne (P : Prop) : not not P -> P := by
   exact hn
 `,
   },
+  {
+    name: "Recurrences and strong induction",
+    source: `logic hol
+import std/choose.ctea
+
+-- A recurrence may use the two values before it.
+defrec fib (n : Nat) : Nat on n
+| 0 => 0
+| 1 => 1
+| k + 2 => fib(k) + fib(k + 1)
+
+theorem fib_ten : fib(10) = 55 := by
+  decide
+
+-- \`strong_induction\` assumes the statement for every smaller number.
+theorem fib_lt_pow (n : Nat) : fib(n) < 2 ^ n := by
+  strong_induction n with ih
+  cases n with
+  | zero => decide
+  | succ m =>
+      cases m with
+      | zero => decide
+      | succ k =>
+          have a : fib(k) < 2 ^ k := by
+            apply ih
+            arith
+          have b : fib(k + 1) < 2 ^ (k + 1) := by
+            apply ih
+            arith
+          have step : fib(k + 2) = fib(k) + fib(k + 1) := by
+            refl
+          show fib(k + 2) < 2 ^ (k + 2)
+          rewrite -> step
+          simp at b
+          simp
+          arith
+`,
+  },
+  {
+    name: "Gcd, functions and relations",
+    source: `logic hol
+import std/divisibility.ctea
+import std/gcd.ctea
+import std/function.ctea
+import std/relation.ctea
+
+-- Greatest common divisors, functions and relations.
+
+theorem compute_gcd : gcd(84, 30) = 6 := by
+  decide
+
+-- One line of the Euclidean algorithm at a time.
+theorem euclid_by_hand : gcd(84, 30) = 6 := by
+  have first : gcd(84, 30) = gcd(30, mod(84, 30)) := by
+    apply gcd_step
+    decide
+  rewrite -> first
+  decide
+
+theorem consecutive_coprime (n : Int) : Coprime(n + 1, n) := by
+  apply coprime_combination {x := 1; y := -1}
+  arith
+
+theorem line_one_to_one : OneToOne(fun x : Int => 2 * x + 1) := by
+  intro x y h
+  arith
+
+theorem line_not_onto : not Onto(fun x : Int => 2 * x + 1) := by
+  intro h
+  obtain x hx := h 0
+  arith
+
+theorem le_partial_order : PartialOrder(fun x y : Int => x <= y) := by
+  split
+  intro x
+  arith
+  split
+  intro x y h k
+  arith
+  intro x y z h k
+  arith
+
+-- Two integers are related when 3 divides their difference.
+def Mod3 (x y : Int) : Prop := Divides(3, x - y)
+
+theorem mod3_equivalence : Equivalence(fun x y : Int => Mod3(x, y)) := by
+  split
+  intro x
+  exists 0
+  arith
+  split
+  intro x y h
+  obtain k hk := h
+  exists -k
+  arith
+  intro x y z h k
+  obtain a ha := h
+  obtain b hb := k
+  exists a + b
+  arith
+
+theorem four_in_class_of_one : 4 in Class(fun x y : Int => Mod3(x, y), 1) := by
+  show Divides(3, 4 - 1)
+  decide
+
+theorem classes_agree
+  : Class(fun x y : Int => Mod3(x, y), 1) = Class(fun x y : Int => Mod3(x, y), 7) := by
+  apply class_eq
+  exact mod3_equivalence
+  show Divides(3, 1 - 7)
+  decide
+`,
+  },
+  {
+    name: "Programs: Hoare logic",
+    source: `logic hol
+import std/divisibility.ctea
+import std/hoare.ctea
+
+-- Hoare logic. The state of a program with one variable \`x : Int\` is just
+-- that integer, and \`x := e\` is \`assign(fun x : Int => e)\`.
+
+def CountDown : Cmd Int := while(fun x : Int => 0 < x, assign(fun x : Int => x - 1))
+
+theorem count_down_ends_at_zero
+  : Triple(fun x : Int => 0 <= x, CountDown, fun x : Int => x = 0) := by
+  unfold CountDown
+  -- The invariant is \`0 <= x\`.
+  apply hoare_consequence {P2 := fun x : Int => 0 <= x; Q2 := fun x : Int => 0 <= x /\\ not (0 < x)}
+  intro x h
+  exact h
+  apply hoare_while
+  intro s t before run
+  simp at run
+  obtain nonneg goes_on := before
+  rewrite -> run
+  arith
+  intro x h
+  obtain nonneg stopped := h
+  arith
+
+-- Programs with more variables keep them in a data type, one field each.
+data Vars
+| vars(Int, Int)
+
+defrec Vars.x (s : Vars) : Int on s
+| vars a b => a
+
+defrec Vars.y (s : Vars) : Int on s
+| vars a b => b
+
+-- x := x + y ; y := x - y ; x := x - y swaps the two variables.
+def Swap : Cmd Vars
+  := seq(assign(fun s : Vars => vars(Vars.x(s) + Vars.y(s), Vars.y(s))),
+     seq(assign(fun s : Vars => vars(Vars.x(s), Vars.x(s) - Vars.y(s))),
+         assign(fun s : Vars => vars(Vars.x(s) - Vars.y(s), Vars.y(s)))))
+
+theorem swap_swaps (a b : Int)
+  : Triple(fun s : Vars => Vars.x(s) = a /\\ Vars.y(s) = b, Swap,
+           fun s : Vars => Vars.x(s) = b /\\ Vars.y(s) = a) := by
+  intro s t before run
+  unfold Swap at run
+  simp at run
+  obtain u hu := run
+  obtain first rest := hu
+  obtain v hv := rest
+  obtain second third := hv
+  obtain hx hy := before
+  rewrite all -> third
+  rewrite all -> second
+  rewrite all -> first
+  simp
+  split
+  arith
+  arith
+`,
+  },
 ];

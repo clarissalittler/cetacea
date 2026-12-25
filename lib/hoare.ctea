@@ -1,0 +1,119 @@
+mode constructive
+
+import nat.ctea
+
+-- Hoare logic for the small language of the notes. `S` is what a state of
+-- the program is: `Int` for a program with one integer variable, or a
+-- data type with one field for each variable. An assignment is given by
+-- the function that makes the new state from the old one, so with one
+-- variable `x := x + 1` is `assign(fun x : Int => x + 1)`.
+
+data Cmd (S : Type)
+| skip
+| assign(S -> S)
+| seq(Cmd S, Cmd S)
+| ifThen(S -> Prop, Cmd S, Cmd S)
+| while(S -> Prop, Cmd S)
+
+-- `n` rounds of a loop whose body may turn `s` into `t` when `R(s, t)`.
+defrec Rounds (S : Type) (b : S -> Prop) (R : S -> S -> Prop) (n : Nat) (s t : S) : Prop on n
+| zero => s = t /\ not b(s)
+| succ k => b(s) /\ exists u : S, R(s, u) /\ Rounds(b, R, k, u, t)
+
+-- `Runs(c, s, t)`: started in the state `s`, `c` can finish in `t`.
+defrec Runs (S : Type) (c : Cmd S) (s t : S) : Prop on c
+| skip => t = s
+| assign f => t = f(s)
+| seq c d => exists u : S, Runs(c, s, u) /\ Runs(d, u, t)
+| ifThen b c d => (b(s) /\ Runs(c, s, t)) \/ (not b(s) /\ Runs(d, s, t))
+| while b c => exists n : Nat, Rounds(b, fun u v : S => Runs(c, u, v), n, s, t)
+
+-- `{P} c {Q}`. As in the notes, it promises nothing about a loop that
+-- never finishes.
+def Triple (S : Type) (P : S -> Prop) (c : Cmd S) (Q : S -> Prop) : Prop
+  := forall s t : S, P(s) -> Runs(c, s, t) -> Q(t)
+
+theorem hoare_skip (S : Type) (P : S -> Prop) : Triple(P, skip, P) := by
+  intro s t hp hr
+  simp at hr
+  rewrite -> hr
+  exact hp
+
+-- To have `Q` after `x := e`, have `Q` with `e` for `x` before it.
+theorem hoare_assign (S : Type) (Q : S -> Prop) (f : S -> S)
+  : Triple(fun s : S => Q(f(s)), assign(f), Q) := by
+  intro s t hp hr
+  simp at hr
+  rewrite -> hr
+  exact hp
+
+theorem hoare_seq (S : Type) (P Q R : S -> Prop) (c d : Cmd S)
+  : Triple(P, c, Q) -> Triple(Q, d, R) -> Triple(P, seq(c, d), R) := by
+  intro hc hd
+  intro s t hp hr
+  simp at hr
+  obtain u hu := hr
+  apply hd u t
+  exact hc s u hp hu.left
+  exact hu.right
+
+theorem hoare_if (S : Type) (P Q : S -> Prop) (b : S -> Prop) (c d : Cmd S)
+  : Triple(fun s : S => P(s) /\ b(s), c, Q)
+    -> Triple(fun s : S => P(s) /\ not b(s), d, Q)
+    -> Triple(P, ifThen(b, c, d), Q) := by
+  intro hc hd
+  intro s t hp hr
+  simp at hr
+  cases hr with
+  | left yes =>
+      apply hc s t
+      split
+      exact hp
+      exact yes.left
+      exact yes.right
+  | right no =>
+      apply hd s t
+      split
+      exact hp
+      exact no.left
+      exact no.right
+
+-- `I` is the loop invariant: each round keeps it true.
+theorem hoare_while (S : Type) (I : S -> Prop) (b : S -> Prop) (c : Cmd S)
+  : Triple(fun s : S => I(s) /\ b(s), c, I)
+    -> Triple(I, while(b, c), fun s : S => I(s) /\ not b(s)) := by
+  intro hc
+  intro s t hi hr
+  simp at hr
+  obtain m hm := hr
+  have rounds : forall n : Nat, forall r : S, I(r) -> Rounds(b, fun u v : S => Runs(c, u, v), n, r, t) -> I(t) /\ not b(t) := by
+    intro n
+    induction n with
+    | zero =>
+        intro r now go
+        simp at go
+        rewrite all <- go.left
+        split
+        exact now
+        exact go.right
+    | succ k ih =>
+        intro r now go
+        simp at go
+        obtain u hu := go.right
+        apply ih u
+        apply hc r u
+        split
+        exact now
+        exact go.left
+        exact hu.left
+        exact hu.right
+  exact rounds m s hi hm
+
+-- A stronger precondition and a weaker postcondition are fine.
+theorem hoare_consequence (S : Type) (P P2 Q Q2 : S -> Prop) (c : Cmd S)
+  : (forall s : S, P(s) -> P2(s)) -> Triple(P2, c, Q2) -> (forall s : S, Q2(s) -> Q(s))
+    -> Triple(P, c, Q) := by
+  intro before hc after
+  intro s t hp hr
+  apply after
+  exact hc s t (before s hp) hr

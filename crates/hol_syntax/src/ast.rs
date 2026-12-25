@@ -457,6 +457,11 @@ pub enum TacticKind {
         proof: HaveProof,
     },
     Show(Expr),
+    /// `strong_induction n`, with the name of the induction hypothesis.
+    StrongInduction {
+        var: Ident,
+        ih: Ident,
+    },
     /// `funext x`.
     Funext(Ident),
     Obtain {

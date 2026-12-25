@@ -166,8 +166,11 @@ export const COURSE = {
     {
       "id": "ch12",
       "title": "Chapter 12: Strong induction",
-      "description": "Strong induction is used as a library principle.",
+      "description": "Strong induction, as a tactic or as a library principle.",
       "extends": "ch11",
+      "allow_tactics": [
+        "strong_induction"
+      ],
       "allow_theorems": [
         "strong_induction*"
       ]

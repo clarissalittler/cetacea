@@ -1,0 +1,87 @@
+mode constructive
+
+-- Functions as values, in the words of the course: `f : A -> B` is
+-- one-to-one, onto, or both. (`fun` treats a function as a relation.)
+
+def OneToOne (A B : Type) (f : A -> B) : Prop := forall x y : A, f(x) = f(y) -> x = y
+
+def Onto (A B : Type) (f : A -> B) : Prop := forall y : B, exists x : A, f(x) = y
+
+def Bijection (A B : Type) (f : A -> B) : Prop := OneToOne(f) /\ Onto(f)
+
+-- `compose(g, f)` does `f` first, as in "g after f".
+def compose (A B C : Type) (g : B -> C) (f : A -> B) : A -> C := fun x : A => g(f(x))
+
+def identity (A : Type) (x : A) : A := x
+
+-- `g` undoes `f`, in both orders.
+def Inverse (A B : Type) (f : A -> B) (g : B -> A) : Prop
+  := (forall x : A, g(f(x)) = x) /\ (forall y : B, f(g(y)) = y)
+
+theorem compose_apply (A B C : Type) (g : B -> C) (f : A -> B) (x : A)
+  : compose(g, f)(x) = g(f(x)) := by
+  refl
+
+theorem compose_one_to_one (A B C : Type) (g : B -> C) (f : A -> B)
+  : OneToOne(f) -> OneToOne(g) -> OneToOne(compose(g, f)) := by
+  intro hf hg
+  intro x y h
+  apply hf
+  apply hg
+  exact h
+
+theorem compose_onto (A B C : Type) (g : B -> C) (f : A -> B)
+  : Onto(f) -> Onto(g) -> Onto(compose(g, f)) := by
+  intro hf hg
+  intro z
+  obtain y hy := hg z
+  obtain x hx := hf y
+  exists x
+  unfold compose
+  rewrite -> hx
+  exact hy
+
+theorem compose_bijection (A B C : Type) (g : B -> C) (f : A -> B)
+  : Bijection(f) -> Bijection(g) -> Bijection(compose(g, f)) := by
+  intro hf hg
+  split
+  exact compose_one_to_one hf.left hg.left
+  exact compose_onto hf.right hg.right
+
+theorem compose_assoc (A B C D : Type) (h : C -> D) (g : B -> C) (f : A -> B)
+  : compose(h, compose(g, f)) = compose(compose(h, g), f) := by
+  refl
+
+theorem identity_bijection (A : Type) : Bijection(fun x : A => identity(x)) := by
+  split
+  intro x y h
+  exact h
+  intro y
+  exists y
+  refl
+
+theorem inverse_symm (A B : Type) (f : A -> B) (g : B -> A) : Inverse(f, g) -> Inverse(g, f) := by
+  intro h
+  split
+  exact h.right
+  exact h.left
+
+theorem bijection_of_inverse (A B : Type) (f : A -> B) (g : B -> A)
+  : Inverse(f, g) -> Bijection(f) := by
+  intro h
+  split
+  intro x y same
+  rewrite <- h.left x
+  rewrite -> same
+  exact h.left y
+  intro y
+  exists g(y)
+  exact h.right y
+
+theorem inverse_unique (A B : Type) (f : A -> B) (g k : B -> A)
+  : Inverse(f, g) -> Inverse(f, k) -> g = k := by
+  intro hg hk
+  funext y
+  have back : g(f(k(y))) = k(y) := hg.left (k(y))
+  rewrite -> hk.right y at back
+  exact back

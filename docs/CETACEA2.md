@@ -325,9 +325,8 @@ by this search. Arithmetic has its own: natural numbers, integers and real
 numbers (at a few fractions), with up to eight variables to choose. It
 computes a variable that a hypothesis gives, as in `a = 2 * x`, and looks
 inside definitions such as `Even` and `Divides`. Sets have one too:
-statements about
-sets, families, relations and products are evaluated in full with one, two
-and three objects, up to a million steps, unless the file has an axiom.
+statements about sets, families, relations and products are evaluated in
+full with one, two and three objects, up to a million steps, unless the file has an axiom.
 Supported declared axioms constrain candidate worlds. Any unsupported
 axiom, including a polymorphic axiom, disables first-order search rather
 than being ignored. In particular, the full prelude currently imports an
@@ -434,6 +433,50 @@ and `card_remainders` counts them.
 `p`. `prime_divisor` gives every integer above 1 a prime divisor.
 `examples/integers.ctea` ends with Euclid's proof that there is always a
 larger prime.
+
+### Greatest common divisors
+
+`std/gcd.ctea` has `gcd(a, b)` for integers, found by the Euclidean
+algorithm, so `decide` works out `gcd(84, 30) = 6`.
+
+| Name | Says |
+| --- | --- |
+| `gcd_step` | one line of the algorithm: `gcd(a, b) = gcd(b, mod(a, b))` when `0 < b` |
+| `gcd_divides_left`, `gcd_divides_right`, `gcd_greatest` | it divides both numbers, and every common divisor divides it |
+| `gcd_unique` | whatever satisfies `IsGcd(d, a, b)` is `gcd(a, b)` |
+| `bezout` | `gcd(a, b)` is `a * x + b * y` for some integers `x` and `y` |
+| `Coprime(a, b)`, `coprime_combination`, `coprime_divides` | no common divisor above 1 |
+| `prime_divides_mul` | Euclid's lemma: a prime that divides a product divides one of the factors |
+
+### Functions and relations
+
+`std/function.ctea` is about functions as values, `f : A -> B`:
+`OneToOne(f)`, `Onto(f)`, `Bijection(f)`, `Inverse(f, g)` and
+`compose(g, f)`, which does `f` first. (`std/fun.ctea` treats a function
+as a relation, and `InjectiveOn` in `std/card.ctea` is about a set.)
+
+`std/relation.ctea` is about relations on a type, `R : A -> A -> Prop`:
+`Reflexive`, `Symmetric`, `Transitive`, `Antisymmetric`, `Equivalence`,
+`PartialOrder` and `TotalOrder`. `Class(R, a)` is an equivalence class
+and `Classes(R)` the set of them all. `class_eq` says that related
+elements have the same class, `classes_partition` that the classes
+divide the type into parts that do not overlap, and
+`same_part_equivalence` goes back from the parts to a relation.
+`Least(R, S, a)` and `Minimal(R, S, a)` are about an order.
+`examples/relations.ctea` uses all three files.
+
+### Programs and Hoare logic
+
+`std/hoare.ctea` has the small programming language of the CS 250 notes.
+`Triple(P, c, Q)` is `{P} c {Q}`: if `P` holds before and `c` finishes,
+`Q` holds after. The state is any type: `Int` for a program with one
+variable, or a data type with a field for each. An assignment is the
+function that makes the new state, so `x := x - 1` is
+`assign(fun x : Int => x - 1)`; the rest is `skip`, `seq(c, d)`,
+`ifThen(b, c, d)` and `while(b, c)`. The rules `hoare_assign`,
+`hoare_seq`, `hoare_if`, `hoare_while` (with the loop invariant) and
+`hoare_consequence` are theorems, proved from what running a program
+means. `examples/programs.ctea` checks a loop and a swap.
 
 ### Real numbers
 
@@ -563,6 +606,27 @@ The main theorems:
 
 `examples/multigraphs.ctea` has a small graph with parallel edges and a
 loop.
+
+### Recurrences and strong induction
+
+A recursive definition may use the two values before the one it defines:
+
+```
+defrec fib (n : Nat) : Nat on n
+| 0 => 0
+| 1 => 1
+| k + 2 => fib(k) + fib(k + 1)
+```
+
+`refl` proves each line as written, and `decide` computes with it.
+`0`, `1`, `k + 1` and `k + 2` can stand for `zero` and `succ(k)` in any
+definition by recursion on a natural number.
+
+`strong_induction n with ih` replaces the goal by the same goal with `ih`,
+which is the statement for every `m < n`. Hypotheses about `n` become
+conditions of `ih`. There is no base case to write, so the proof usually
+goes on with `cases n with`. A case that takes one tactic can go on the
+line of its name, as in `| zero => refl`. See `examples/recurrences.ctea`.
 
 ### `arith`
 

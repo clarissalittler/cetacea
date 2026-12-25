@@ -183,7 +183,7 @@ let lastLine = 0;
 
 // Only mark visible text. A comment consumes the rest of its line.
 const syntax = new MatchDecorator({
-  regexp: /--.*|\b(?:sorry|admit|theorem|by|logic|mode|import|def|defrec|data|sort|pred|axiom|intro|exact|apply|split|refl|cases|rewrite|unfold|simp|decide|left|right|trivial|induction|have|show|calc|obtain|assumption|contradiction|funext|by_cases|by_contra|exfalso|revert|show_goal)\b/g,
+  regexp: /--.*|\b(?:sorry|admit|theorem|by|logic|mode|import|def|defrec|data|sort|pred|axiom|intro|exact|apply|split|refl|cases|rewrite|unfold|simp|decide|left|right|trivial|induction|strong_induction|have|show|calc|obtain|assumption|contradiction|funext|by_cases|by_contra|exfalso|revert|show_goal)\b/g,
   decoration: ([word]) => Decoration.mark({
     class: word.startsWith("--") ? "cm-comment" : /^(sorry|admit)$/.test(word) ? "cm-hole" : "cm-keyword",
   }),

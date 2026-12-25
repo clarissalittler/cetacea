@@ -1,0 +1,71 @@
+logic hol
+import std/divisibility.ctea
+import std/gcd.ctea
+import std/function.ctea
+import std/relation.ctea
+
+-- Greatest common divisors, functions and relations.
+
+theorem compute_gcd : gcd(84, 30) = 6 := by
+  decide
+
+-- One line of the Euclidean algorithm at a time.
+theorem euclid_by_hand : gcd(84, 30) = 6 := by
+  have first : gcd(84, 30) = gcd(30, mod(84, 30)) := by
+    apply gcd_step
+    decide
+  rewrite -> first
+  decide
+
+theorem consecutive_coprime (n : Int) : Coprime(n + 1, n) := by
+  apply coprime_combination {x := 1; y := -1}
+  arith
+
+theorem line_one_to_one : OneToOne(fun x : Int => 2 * x + 1) := by
+  intro x y h
+  arith
+
+theorem line_not_onto : not Onto(fun x : Int => 2 * x + 1) := by
+  intro h
+  obtain x hx := h 0
+  arith
+
+theorem le_partial_order : PartialOrder(fun x y : Int => x <= y) := by
+  split
+  intro x
+  arith
+  split
+  intro x y h k
+  arith
+  intro x y z h k
+  arith
+
+-- Two integers are related when 3 divides their difference.
+def Mod3 (x y : Int) : Prop := Divides(3, x - y)
+
+theorem mod3_equivalence : Equivalence(fun x y : Int => Mod3(x, y)) := by
+  split
+  intro x
+  exists 0
+  arith
+  split
+  intro x y h
+  obtain k hk := h
+  exists -k
+  arith
+  intro x y z h k
+  obtain a ha := h
+  obtain b hb := k
+  exists a + b
+  arith
+
+theorem four_in_class_of_one : 4 in Class(fun x y : Int => Mod3(x, y), 1) := by
+  show Divides(3, 4 - 1)
+  decide
+
+theorem classes_agree
+  : Class(fun x y : Int => Mod3(x, y), 1) = Class(fun x y : Int => Mod3(x, y), 7) := by
+  apply class_eq
+  exact mod3_equivalence
+  show Divides(3, 1 - 7)
+  decide
