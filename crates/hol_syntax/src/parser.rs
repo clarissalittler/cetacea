@@ -1380,6 +1380,14 @@ impl<'a> Parser<'a> {
 
     /// `a ^ n`, grouping to the right.
     fn parse_pow(&mut self) -> Result<Expr> {
+        // `-x ^ 2` is the negative of a power, as on paper.
+        if let Some(token) = self.peek().filter(|token| token.tok == Tok::Minus) {
+            let start = token.span;
+            self.pos += 1;
+            let inner = self.nested(|p| p.parse_pow())?;
+            let span = start.to(inner.span());
+            return Ok(Expr::Neg(Box::new(inner), span));
+        }
         let base = self.parse_app()?;
         if !self.eat(&Tok::Caret) {
             return Ok(base);
@@ -1486,6 +1494,12 @@ impl<'a> Parser<'a> {
             Tok::Num(n) => Ok(Expr::Num(*n, token.span)),
             Tok::LParen => {
                 let mut parts = vec![self.parse_expr()?];
+                if self.eat(&Tok::Colon) {
+                    let ty = self.parse_type()?;
+                    let close = self.expect(&Tok::RParen)?;
+                    let inner = parts.pop().expect("one part");
+                    return Ok(Expr::Typed(Box::new(inner), ty, token.span.to(close)));
+                }
                 while self.eat(&Tok::Comma) {
                     parts.push(self.parse_expr()?);
                 }

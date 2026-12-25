@@ -1,0 +1,850 @@
+import count.ctea
+import integers.ctea
+
+mode constructive
+
+-- Divisibility, remainders, congruence and primes, all on the integers.
+-- (`modular.ctea` is the older version for natural numbers.)
+
+def Divides (d n : Int) : Prop := exists k : Int, n = d * k
+
+def Even (n : Int) : Prop := exists k : Int, n = 2 * k
+
+def Odd (n : Int) : Prop := exists k : Int, n = 2 * k + 1
+
+theorem divides_refl (a : Int) : Divides(a, a) := by
+  exists 1
+  arith
+
+theorem divides_zero (a : Int) : Divides(a, 0) := by
+  exists 0
+  arith
+
+theorem one_divides (a : Int) : Divides(1, a) := by
+  exists a
+  arith
+
+theorem divides_trans (a b c : Int) : Divides(a, b) -> Divides(b, c) -> Divides(a, c) := by
+  intro h
+  intro k
+  obtain x hx := h
+  obtain y hy := k
+  exists x * y
+  rewrite -> hy
+  rewrite -> hx
+  arith
+
+theorem divides_add (d a b : Int) : Divides(d, a) -> Divides(d, b) -> Divides(d, a + b) := by
+  intro h
+  intro k
+  obtain x hx := h
+  obtain y hy := k
+  exists x + y
+  arith
+
+theorem divides_sub (d a b : Int) : Divides(d, a) -> Divides(d, b) -> Divides(d, a - b) := by
+  intro h
+  intro k
+  obtain x hx := h
+  obtain y hy := k
+  exists x - y
+  arith
+
+theorem divides_neg_iff (d a : Int) : Divides(d, -a) <-> Divides(d, a) := by
+  split
+  intro h
+  obtain x hx := h
+  exists -x
+  arith
+  intro h
+  obtain x hx := h
+  exists -x
+  arith
+
+theorem neg_divides_iff (d a : Int) : Divides(-d, a) <-> Divides(d, a) := by
+  split
+  intro h
+  obtain x hx := h
+  exists -x
+  arith
+  intro h
+  obtain x hx := h
+  exists -x
+  arith
+
+theorem divides_neg (d a : Int) : Divides(d, a) -> Divides(d, -a) := by
+  intro h
+  obtain x hx := h
+  exists -x
+  arith
+
+theorem divides_mul (d a c : Int) : Divides(d, a) -> Divides(d, a * c) := by
+  intro h
+  obtain x hx := h
+  exists x * c
+  rewrite -> hx
+  arith
+
+theorem divides_mul_left (d a c : Int) : Divides(d, a) -> Divides(d, c * a) := by
+  intro h
+  rewrite -> Int.mul_comm {x := c; y := a}
+  exact divides_mul h
+
+-- Signs of products.
+theorem Int.nat_of_nonneg (x : Int) : 0 <= x -> exists n : Nat, x = Int.of(n) := by
+  cases x with
+  | Int.of n =>
+      intro h
+      exists n
+      refl
+  | Int.negSucc n =>
+      intro h
+      exfalso
+      arith
+
+theorem Int.mul_nonneg (a b : Int) : 0 <= a -> 0 <= b -> 0 <= a * b := by
+  intro h
+  intro k
+  obtain m hm := Int.nat_of_nonneg h
+  have scaled := Int.arith_le_scale {k := m} k
+  rewrite -> hm
+  arith
+
+theorem Int.mul_pos (a b : Int) : 0 < a -> 0 < b -> 0 < a * b := by
+  intro h
+  intro k
+  have ha : 0 <= a - 1 := by
+    arith
+  have hb : 0 <= b - 1 := by
+    arith
+  have both := Int.mul_nonneg ha hb
+  arith
+
+theorem Int.mul_le_mul (a b c : Int) : a <= b -> 0 <= c -> a * c <= b * c := by
+  intro h
+  intro k
+  have gap : 0 <= b - a := by
+    arith
+  have both := Int.mul_nonneg gap k
+  arith
+
+theorem Int.mul_lt_mul (a b c : Int) : a < b -> 0 < c -> a * c < b * c := by
+  intro h
+  intro k
+  have gap : 0 < b - a := by
+    arith
+  have both := Int.mul_pos gap k
+  arith
+
+theorem Int.mul_eq_zero (a b : Int) : a * b = 0 -> a = 0 \/ b = 0 := by
+  intro h
+  cases Int.arith_eq_cases {a := a; b := 0} with
+  | left z =>
+      left
+      exact z
+  | right z =>
+      cases Int.arith_eq_cases {a := b; b := 0} with
+      | left w =>
+          right
+          exact w
+      | right w =>
+          exfalso
+          cases z with
+          | left low =>
+              have p : 0 < -a := by
+                arith
+              cases w with
+              | left below =>
+                  have q : 0 < -b := by
+                    arith
+                  have r := Int.mul_pos p q
+                  arith
+              | right above =>
+                  have q : 0 < b := by
+                    arith
+                  have r := Int.mul_pos p q
+                  arith
+          | right high =>
+              have p : 0 < a := by
+                arith
+              cases w with
+              | left below =>
+                  have q : 0 < -b := by
+                    arith
+                  have r := Int.mul_pos p q
+                  arith
+              | right above =>
+                  have q : 0 < b := by
+                    arith
+                  have r := Int.mul_pos p q
+                  arith
+
+theorem Int.mul_cancel_left (a b c : Int) : not (c = 0) -> c * a = c * b -> a = b := by
+  intro h
+  intro k
+  have z : c * (a - b) = 0 := by
+    arith
+  cases Int.mul_eq_zero z with
+  | left w =>
+      exfalso
+      exact h w
+  | right w =>
+      arith
+
+theorem divides_le (d n : Int) : 0 < n -> Divides(d, n) -> d <= n := by
+  intro h
+  intro hd
+  obtain k hk := hd
+  cases Int.arith_total {a := d; b := 0} with
+  | left neg =>
+      arith
+  | right pos =>
+      cases Int.arith_total {a := k; b := 0} with
+      | left low =>
+          exfalso
+          have a : 0 <= d := by
+            arith
+          have b : 0 <= -k := by
+            arith
+          have c := Int.mul_nonneg a b
+          arith
+      | right high =>
+          have a : 0 <= d := by
+            arith
+          have b : 0 <= k - 1 := by
+            arith
+          have c := Int.mul_nonneg a b
+          arith
+
+-- Division with remainder, first for natural numbers. Counting up to `n`,
+-- the remainder grows by one until it would reach `d`, then starts again.
+defrec Nat.bump (r gap : Nat) : Nat on gap
+| zero => 0
+| succ k => succ(r)
+
+defrec Nat.carry (q gap : Nat) : Nat on gap
+| zero => succ(q)
+| succ k => q
+
+defrec Nat.mod (n d : Nat) : Nat on n
+| zero => 0
+| succ k => Nat.bump(Nat.mod(k, d), d - succ(Nat.mod(k, d)))
+
+defrec Nat.div (n d : Nat) : Nat on n
+| zero => 0
+| succ k => Nat.carry(Nat.div(k, d), d - succ(Nat.mod(k, d)))
+
+theorem Nat.mod_spec (n d : Nat)
+  : 0 < d -> n = d * Nat.div(n, d) + Nat.mod(n, d) /\ Nat.mod(n, d) < d := by
+  intro h
+  induction n with
+  | zero =>
+      simp
+      arith
+  | succ k ih =>
+      unfold Nat.div
+      unfold Nat.mod
+      have step : forall g : Nat, g = d - succ(Nat.mod(k, d)) -> succ(k) = d * Nat.carry(Nat.div(k, d), g) + Nat.bump(Nat.mod(k, d), g) /\ Nat.bump(Nat.mod(k, d), g) < d := by
+        intro g
+        cases g with
+        | zero =>
+            intro e
+            simp
+            arith
+        | succ j =>
+            intro e
+            simp
+            arith
+      apply step
+      refl
+
+theorem Nat.mod_div_unique (n d q r : Nat)
+  : d * q + r = n -> r < d -> Nat.div(n, d) = q /\ Nat.mod(n, d) = r := by
+  intro h
+  intro small
+  have pos : 0 < d := by
+    arith
+  have spec := Nat.mod_spec {n := n} pos
+  have same : Nat.div(n, d) = q := by
+    have cases_eq : Nat.div(n, d) = q \/ (Nat.div(n, d) + 1 <= q \/ q + 1 <= Nat.div(n, d)) := by
+      arith
+    cases cases_eq with
+    | left e =>
+        exact e
+    | right ne =>
+        exfalso
+        cases ne with
+        | left low =>
+            have m := Nat.arith_le_scale {k := d} low
+            arith
+        | right high =>
+            have m := Nat.arith_le_scale {k := d} high
+            arith
+  split
+  exact same
+  have whole := spec.left
+  rewrite -> same at whole
+  arith
+
+-- The names evaluation looks for, so that `mod(1000003, 97)` is quick.
+theorem Nat.divide_div (n d q r : Nat) : d * q + r = n -> r < d -> Nat.div(n, d) = q := by
+  intro h
+  intro small
+  exact (Nat.mod_div_unique h small).left
+
+theorem Nat.divide_mod (n d q r : Nat) : d * q + r = n -> r < d -> Nat.mod(n, d) = r := by
+  intro h
+  intro small
+  exact (Nat.mod_div_unique h small).right
+
+-- On the integers, `0 <= mod(n, d) < d` also when `n` is negative.
+defrec div (n d : Int) : Int on n
+| Int.of a => Int.of(Nat.div(a, Int.above(d)))
+| Int.negSucc a => Int.negSucc(Nat.div(a, Int.above(d)))
+
+defrec mod (n d : Int) : Int on n
+| Int.of a => Int.of(Nat.mod(a, Int.above(d)))
+| Int.negSucc a => (d - 1) - Int.of(Nat.mod(a, Int.above(d)))
+
+theorem div_mod (n d : Int)
+  : 0 < d -> n = d * div(n, d) + mod(n, d) /\ (0 <= mod(n, d) /\ mod(n, d) < d) := by
+  intro h
+  have pos : 0 <= d := by
+    arith
+  obtain e he := Int.nat_of_nonneg pos
+  have small : 0 < e := by
+    rewrite <- Int.arith_num_lt
+    rewrite <- he
+    exact h
+  rewrite all -> he
+  cases n with
+  | Int.of a =>
+      have spec := Nat.mod_spec {n := a} small
+      simp
+      rewrite <- Int.arith_num_lt {b := e} at spec
+      have whole : Int.of(a) = Int.of(e * Nat.div(a, e) + Nat.mod(a, e)) := by
+        rewrite <- spec.left
+        refl
+      split
+      arith
+      split
+      arith
+      exact spec.right
+  | Int.negSucc a =>
+      have spec := Nat.mod_spec {n := a} small
+      simp
+      rewrite <- Int.arith_num_lt {b := e} at spec
+      have whole : Int.of(a) = Int.of(e * Nat.div(a, e) + Nat.mod(a, e)) := by
+        rewrite <- spec.left
+        refl
+      split
+      arith
+      split
+      arith
+      arith
+
+-- `arith` uses these for every `mod(n, d)` and `div(n, d)` it meets.
+theorem Int.arith_fact_mod (n d : Int)
+  : d <= 0 \/ (n = d * div(n, d) + mod(n, d) /\ (0 <= mod(n, d) /\ mod(n, d) < d)) := by
+  cases Int.arith_total {a := d; b := 0} with
+  | left h =>
+      left
+      exact h
+  | right h =>
+      right
+      apply div_mod
+      arith
+
+theorem Int.arith_fact_div (n d : Int)
+  : d <= 0 \/ (n = d * div(n, d) + mod(n, d) /\ (0 <= mod(n, d) /\ mod(n, d) < d)) := by
+  exact Int.arith_fact_mod
+
+-- There is only one quotient and one remainder.
+theorem div_mod_unique (d q r s t : Int)
+  : 0 <= r -> r < d -> 0 <= s -> s < d -> d * q + r = d * t + s -> q = t /\ r = s := by
+  intro h1
+  intro h2
+  intro h3
+  intro h4
+  intro h
+  have same : q = t := by
+    cases Int.arith_eq_cases {a := q; b := t} with
+    | left e =>
+        exact e
+    | right e =>
+        exfalso
+        have pos : 0 <= d := by
+          arith
+        cases e with
+        | left low =>
+            have m := Int.mul_le_mul low pos
+            arith
+        | right high =>
+            have m := Int.mul_le_mul high pos
+            arith
+  split
+  exact same
+  rewrite -> same at h
+  arith
+
+theorem mod_unique (n d q r : Int)
+  : 0 <= r -> r < d -> n = d * q + r -> mod(n, d) = r := by
+  intro h1
+  intro h2
+  intro h
+  have pos : 0 < d := by
+    arith
+  have spec := div_mod {n := n} pos
+  have both := div_mod_unique {d := d; q := div(n, d); r := mod(n, d); s := r; t := q} spec.right.left spec.right.right h1 h2
+  have same : d * div(n, d) + mod(n, d) = d * q + r := by
+    arith
+  exact (both same).right
+
+theorem divides_iff_mod (d n : Int) : 0 < d -> (Divides(d, n) <-> mod(n, d) = 0) := by
+  intro h
+  split
+  intro hd
+  obtain k hk := hd
+  apply mod_unique {q := k}
+  arith
+  exact h
+  arith
+  intro hm
+  exists div(n, d)
+  have spec := div_mod {n := n} h
+  arith
+
+-- `decide` settles `Divides(7, 91)` with this: compare sizes, ignoring
+-- signs, and look at the remainder.
+def Int.size (x : Int) : Nat := Int.above(x) + Int.below(x)
+
+theorem Int.size_cases (x : Int) : x = Int.of(Int.size(x)) \/ x = -Int.of(Int.size(x)) := by
+  cases x with
+  | Int.of n =>
+      left
+      unfold Int.size
+      refl
+  | Int.negSucc n =>
+      right
+      unfold Int.size
+      simp
+      arith
+
+theorem divides_nat (a b : Nat)
+  : Divides(Int.of(a), Int.of(b)) <-> (a = 0 /\ b = 0) \/ (0 < a /\ Nat.mod(b, a) = 0) := by
+  cases a with
+  | zero =>
+      split
+      intro h
+      obtain k hk := h
+      left
+      split
+      refl
+      rewrite <- Int.arith_num_eq
+      rewrite -> hk
+      exact Int.zero_mul
+      intro h
+      have none : b = 0 := by
+        arith
+      rewrite -> none
+      exact divides_zero
+  | succ j =>
+      have pos : 0 < Int.of(succ(j)) := by
+        rewrite -> Int.arith_num_lt {a := 0; b := succ(j)}
+        arith
+      rewrite -> divides_iff_mod pos
+      simp
+      auto
+
+theorem decide_Divides (d n : Int)
+  : Divides(d, n) <-> (Int.size(d) = 0 /\ Int.size(n) = 0) \/ (0 < Int.size(d) /\ Nat.mod(Int.size(n), Int.size(d)) = 0) := by
+  rewrite <- divides_nat
+  have size_d := Int.size_cases {x := d}
+  have size_n := Int.size_cases {x := n}
+  cases size_d with
+  | left hd =>
+      cases size_n with
+      | left hn =>
+          rewrite <- hd
+          rewrite <- hn
+          refl
+      | right hn =>
+          rewrite <- divides_neg_iff {a := Int.of(Int.size(n))}
+          rewrite <- hd
+          rewrite <- hn
+          refl
+  | right hd =>
+      rewrite <- neg_divides_iff {d := Int.of(Int.size(d))}
+      cases size_n with
+      | left hn =>
+          rewrite <- hd
+          rewrite <- hn
+          refl
+      | right hn =>
+          rewrite <- divides_neg_iff {a := Int.of(Int.size(n))}
+          rewrite <- hd
+          rewrite <- hn
+          refl
+
+-- Congruence: `x` and `y` differ by a multiple of `d`.
+def Cong (d x y : Int) : Prop := Divides(d, x - y)
+
+theorem cong_refl (d x : Int) : Cong(d, x, x) := by
+  exists 0
+  arith
+
+theorem cong_symm (d x y : Int) : Cong(d, x, y) -> Cong(d, y, x) := by
+  intro h
+  obtain k hk := h
+  exists -k
+  arith
+
+theorem cong_trans (d x y z : Int) : Cong(d, x, y) -> Cong(d, y, z) -> Cong(d, x, z) := by
+  intro h
+  intro k
+  obtain a ha := h
+  obtain b hb := k
+  exists a + b
+  arith
+
+theorem cong_add (d x y u v : Int) : Cong(d, x, y) -> Cong(d, u, v) -> Cong(d, x + u, y + v) := by
+  intro h
+  intro k
+  obtain a ha := h
+  obtain b hb := k
+  exists a + b
+  arith
+
+theorem cong_mul (d x y u v : Int) : Cong(d, x, y) -> Cong(d, u, v) -> Cong(d, x * u, y * v) := by
+  intro h
+  intro k
+  obtain a ha := h
+  obtain b hb := k
+  have hx : x = y + d * a := by
+    arith
+  have hu : u = v + d * b := by
+    arith
+  exists y * b + a * v + d * a * b
+  rewrite -> hx
+  rewrite -> hu
+  arith
+
+theorem cong_mod (n d : Int) : 0 < d -> Cong(d, n, mod(n, d)) := by
+  intro h
+  have spec := div_mod {n := n} h
+  exists div(n, d)
+  arith
+
+-- Congruent means having the same remainder.
+theorem cong_iff_mod (d x y : Int) : 0 < d -> (Cong(d, x, y) <-> mod(x, d) = mod(y, d)) := by
+  intro h
+  have sx := div_mod {n := x} h
+  have sy := div_mod {n := y} h
+  split
+  intro hc
+  obtain k hk := hc
+  apply mod_unique {q := div(y, d) + k}
+  exact sy.right.left
+  exact sy.right.right
+  arith
+  intro same
+  exists div(x, d) - div(y, d)
+  arith
+
+-- Even and odd.
+theorem even_or_odd (n : Int) : Even(n) \/ Odd(n) := by
+  have spec : mod(n, 2) = 0 \/ mod(n, 2) = 1 := by
+    arith
+  cases spec with
+  | left h =>
+      left
+      exists div(n, 2)
+      arith
+  | right h =>
+      right
+      exists div(n, 2)
+      arith
+
+theorem decide_Even (n : Int) : Even(n) <-> Divides(2, n) := by
+  unfold Even
+  unfold Divides
+  refl
+
+theorem decide_Odd (n : Int) : Odd(n) <-> mod(n, 2) = 1 := by
+  split
+  intro h
+  obtain k hk := h
+  arith
+  intro h
+  exists div(n, 2)
+  arith
+
+theorem not_even_and_odd (n : Int) : Even(n) -> Odd(n) -> False := by
+  intro h
+  intro k
+  obtain a ha := h
+  obtain b hb := k
+  arith
+
+theorem even_of_even_square (n : Int) : Even(n * n) -> Even(n) := by
+  intro h
+  cases even_or_odd {n := n} with
+  | left e =>
+      exact e
+  | right o =>
+      exfalso
+      obtain k hk := o
+      apply not_even_and_odd h
+      exists 2 * k * k + 2 * k
+      rewrite all -> hk
+      arith
+
+-- The possible remainders, and how many there are.
+def Remainders (d : Int) : Set Int := { r : Int | 0 <= r /\ r < d }
+
+theorem mod_in_remainders (n d : Int) : 0 < d -> mod(n, d) in Remainders(d) := by
+  intro h
+  have spec := div_mod {n := n} h
+  simp
+  exact spec.right
+
+theorem card_remainders (n : Nat) : HasCard(Remainders(Int.of(n)), n) := by
+  induction n with
+  | zero =>
+      apply card_of_no_elements
+      intro x
+      intro h
+      simp at h
+      arith
+  | succ k ih =>
+      have fresh : not (Int.of(k) in Remainders(Int.of(k))) := by
+        intro h
+        simp at h
+        arith
+      have more := card_insert fresh ih
+      apply card_congr {S := union(singleton(Int.of(k)), Remainders(Int.of(k)))}
+      intro x
+      simp
+      arith
+      exact more
+
+-- Primes.
+def Prime (p : Int) : Prop
+  := 1 < p /\ (forall d : Int, 0 < d -> Divides(d, p) -> d = 1 \/ d = p)
+
+-- Trial division: nothing from 2 up to `k - 1` divides `p`.
+defrec NoFactorBelow (p k : Nat) : Prop on k
+| zero => True
+| succ j => NoFactorBelow(p, j) /\ (j < 2 \/ not (Nat.mod(p, j) = 0))
+
+theorem no_factor_below (p : Nat) (k : Nat)
+  : NoFactorBelow(p, k) -> forall j : Nat, 2 <= j -> j < k -> not (Nat.mod(p, j) = 0) := by
+  induction k with
+  | zero =>
+      intro h
+      intro j
+      intro h2
+      intro small
+      exfalso
+      arith
+  | succ i ih =>
+      intro h
+      unfold NoFactorBelow at h
+      intro j
+      intro h2
+      intro small
+      have cases_eq_cases : j = i \/ not (j = i) := by
+        arith
+      cases cases_eq_cases with
+      | left same =>
+          rewrite -> same
+          cases h.right with
+          | left low =>
+              exfalso
+              arith
+          | right no =>
+              exact no
+      | right other =>
+          have less : j < i := by
+            arith
+          exact ih h.left j h2 less
+
+theorem factor_or_none (p : Nat) (k : Nat)
+  : NoFactorBelow(p, k) \/ (exists j : Nat, 2 <= j /\ (j < k /\ Nat.mod(p, j) = 0)) := by
+  induction k with
+  | zero =>
+      left
+      trivial
+  | succ i ih =>
+      cases ih with
+      | left none =>
+          have cases_eq_cases : Nat.mod(p, i) = 0 \/ not (Nat.mod(p, i) = 0) := by
+            arith
+          cases cases_eq_cases with
+          | left zero_rem =>
+              have cases_total : 2 <= i \/ i < 2 := by
+                arith
+              cases cases_total with
+              | left big =>
+                  right
+                  exists i
+                  arith
+              | right small =>
+                  left
+                  unfold NoFactorBelow
+                  split
+                  exact none
+                  left
+                  arith
+          | right rem =>
+              left
+              unfold NoFactorBelow
+              split
+              exact none
+              right
+              arith
+      | right found =>
+          right
+          obtain j hj := found
+          exists j
+          arith
+
+theorem prime_check (p : Nat) : Prime(Int.of(p)) <-> 1 < p /\ NoFactorBelow(p, p) := by
+  split
+  intro h
+  have big : 1 < p := by
+    rewrite <- Int.arith_num_lt
+    exact h.left
+  split
+  exact big
+  cases factor_or_none {p := p; k := p} with
+  | left none =>
+      exact none
+  | right found =>
+      exfalso
+      obtain j hj := found
+      have pos : 0 < Int.of(j) := by
+        rewrite -> Int.arith_num_lt {a := 0; b := j}
+        arith
+      have divides : Divides(Int.of(j), Int.of(p)) := by
+        rewrite -> divides_iff_mod pos
+        simp
+        exact hj.right.right
+      cases h.right Int.of(j) pos divides with
+      | left e =>
+          simp at e
+          arith
+      | right e =>
+          simp at e
+          arith
+  intro h
+  split
+  rewrite -> Int.arith_num_lt {a := 1; b := p}
+  exact h.left
+  intro d
+  intro pos
+  intro hd
+  have whole : 0 < Int.of(p) := by
+    rewrite -> Int.arith_num_lt {a := 0; b := p}
+    arith
+  have small := divides_le whole hd
+  have low : 0 <= d := by
+    arith
+  obtain j hj := Int.nat_of_nonneg low
+  rewrite all -> hj at pos
+  rewrite all -> hj at hd
+  rewrite all -> hj at small
+  rewrite all -> hj
+  rewrite -> divides_iff_mod pos at hd
+  simp at hd
+  rewrite -> Int.arith_num_lt {a := 0; b := j} at pos
+  rewrite -> Int.arith_num_le at small
+  have cases_total : 2 <= j \/ j < 2 := by
+    arith
+  cases cases_total with
+  | left two =>
+      right
+      have cases_eq_cases : j = p \/ not (j = p) := by
+        arith
+      cases cases_eq_cases with
+      | left e =>
+          rewrite -> e
+          refl
+      | right ne =>
+          exfalso
+          apply no_factor_below h.right j two
+          arith
+          exact hd
+  | right one =>
+      left
+      have e : j = 1 := by
+        arith
+      rewrite -> e
+      refl
+
+-- So `decide` settles `Prime(97)`.
+theorem decide_Prime (p : Int) : Prime(p) <-> 1 < p /\ NoFactorBelow(Int.above(p), Int.above(p)) := by
+  cases p with
+  | Int.of n =>
+      rewrite -> prime_check
+      rewrite -> Int.arith_num_lt {a := 1; b := n}
+      refl
+  | Int.negSucc n =>
+      split
+      intro h
+      exfalso
+      have big := h.left
+      arith
+      intro h
+      exfalso
+      arith
+
+theorem prime_divisor_nat (n : Nat)
+  : forall m : Nat, m <= n -> 1 < m -> exists p : Int, Prime(p) /\ Divides(p, Int.of(m)) := by
+  induction n with
+  | zero =>
+      intro m
+      intro h
+      intro big
+      exfalso
+      arith
+  | succ k ih =>
+      intro m
+      intro h
+      intro big
+      cases factor_or_none {p := m; k := m} with
+      | left none =>
+          exists Int.of(m)
+          split
+          rewrite -> prime_check
+          split
+          exact big
+          exact none
+          exact divides_refl
+      | right found =>
+          obtain j hj := found
+          have below : j <= k := by
+            arith
+          have more : 1 < j := by
+            arith
+          obtain p hp := ih j below more
+          exists p
+          split
+          exact hp.left
+          apply divides_trans hp.right
+          have pos : 0 < Int.of(j) := by
+            rewrite -> Int.arith_num_lt {a := 0; b := j}
+            arith
+          rewrite -> divides_iff_mod pos
+          simp
+          exact hj.right.right
+
+theorem prime_divisor (n : Int) : 1 < n -> exists p : Int, Prime(p) /\ Divides(p, n) := by
+  intro h
+  have pos : 0 <= n := by
+    arith
+  obtain m hm := Int.nat_of_nonneg pos
+  rewrite all -> hm at h
+  rewrite -> hm
+  rewrite -> Int.arith_num_lt {a := 1; b := m} at h
+  exact prime_divisor_nat {n := m} m Nat.arith_le_self h

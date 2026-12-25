@@ -405,6 +405,33 @@ probability `a/b`; there are no fractions, so it multiplies across.
 fraction, and `prob_complement`, `prob_union` and `prob_union_disjoint`
 combine events. `examples/combinatorics.ctea` uses all of this.
 
+### Integers
+
+`std/integers.ctea` has the type `Int`, and `std/divisibility.ctea` adds
+divisibility, remainders and primes. With either one imported, `+`, `-`,
+`*`, `^`, `<=`, `<`, numerals and `-x` work on integers as well as on
+natural numbers. The other numbers nearby say which is meant, so in
+`x + 1 = -3` everything is an integer when `x` is. Where nothing says,
+as in `0 < 1`, it is a `Nat`; write `0 < (1 : Int)` for the other.
+`Int.of(n)` is the natural number `n` as an integer.
+
+`arith` and `auto` work on integers too, and there a difference is a real
+difference: `x - y + y = x`. Products of unknowns need a lemma, such as
+`Int.mul_pos`, `Int.mul_nonneg`, `Int.mul_le_mul` or `Int.mul_eq_zero`.
+
+`Divides(d, n)`, `Even(n)` and `Odd(n)` are `exists` statements, opened
+with `obtain` and proved by naming a witness. `div(n, d)` and `mod(n, d)`
+are the quotient and remainder for `0 < d`, with `0 <= mod(n, d) < d` even
+when `n` is negative, and `arith` knows that. `divides_iff_mod` and
+`cong_iff_mod` go between the two views, where `Cong(d, x, y)` says that
+`d` divides `x - y`. `Remainders(d)` is the set of possible remainders,
+and `card_remainders` counts them.
+
+`Prime(p)` says that `1 < p` and the only positive divisors are `1` and
+`p`. `prime_divisor` gives every integer above 1 a prime divisor.
+`examples/integers.ctea` ends with Euclid's proof that there is always a
+larger prime.
+
 ### Graphs
 
 There are two versions. `graph` is the light one, where a graph is only
@@ -539,6 +566,12 @@ error: hw.ctea:4: theorem `t` failed: `decide` evaluated the goal, and it is fal
   note: this part is false: `blue = red \/ blue = green`
   note: it fails when c = blue
 ```
+
+A definition with a quantifier over all of `Nat` or `Int` cannot be run
+as it stands. A library can say how to compute it with a theorem named
+`decide_` and then the name of the definition. `decide_Prime` proves that
+`Prime(p)` is the same as finding no divisor by trial, and because of it
+`decide` proves `Prime(97)` and `not Divides(17, 222)`.
 
 When it cannot evaluate the goal it says why: a quantifier over a type
 with no fixed list of values (`Nat`, `List A`), or a variable whose

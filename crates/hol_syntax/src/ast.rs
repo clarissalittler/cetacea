@@ -96,6 +96,10 @@ pub enum Expr {
     Binder(BinderKind, Vec<Binder>, Box<Expr>, Span),
     Not(Box<Expr>, Span),
     Binary(BinOp, Box<Expr>, Box<Expr>, Span),
+    /// `-x`.
+    Neg(Box<Expr>, Span),
+    /// `(e : T)`.
+    Typed(Box<Expr>, TypeExpr, Span),
     /// `{a, b, c}`.
     SetLit(Vec<Expr>, Span),
     /// `{ x : T | P }`.
@@ -113,6 +117,8 @@ impl Expr {
             | Expr::TypeApp(_, _, span)
             | Expr::Binder(_, _, _, span)
             | Expr::Not(_, span)
+            | Expr::Neg(_, span)
+            | Expr::Typed(_, _, span)
             | Expr::Binary(_, _, _, span)
             | Expr::SetLit(_, span)
             | Expr::SetBuilder(_, _, _, span) => *span,

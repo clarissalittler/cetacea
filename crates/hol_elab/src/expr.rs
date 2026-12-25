@@ -250,6 +250,14 @@ impl<'e> Elab<'e> {
             }
             Expr::Num(n, _) => {
                 let term = self.numeral(*n, span)?;
+                // `5` among integers is `Int.of(5)`.
+                let term = match self.other_number_type(expected) {
+                    Some(ty) => {
+                        let of = self.builtin(&format!("{ty}.of"), span)?;
+                        self.app(&of, &term, span)?
+                    }
+                    None => term,
+                };
                 self.expect(term, expected, span)
             }
             Expr::App(head, args, _) => {
@@ -281,7 +289,26 @@ impl<'e> Elab<'e> {
                 self.expect(term, expected, span)
             }
             Expr::Binary(op, lhs, rhs, _) => {
-                let term = self.binary(scope, *op, lhs, rhs, span)?;
+                let term = self.binary(scope, *op, lhs, rhs, expected, span)?;
+                self.expect(term, expected, span)
+            }
+            Expr::Typed(inner, ty, _) => {
+                let ty = elab_type(self.env, &scope.types, ty, TypePosition::Binder)?;
+                let term = self.expr(scope, inner, Some(&ty))?;
+                self.expect(term, expected, span)
+            }
+            Expr::Neg(inner, _) => {
+                let ty = self.operand_type(scope, &[expr], expected);
+                let Some(name) = self.other_number_type(Some(&ty)) else {
+                    return Err(Diagnostic::new(
+                        span,
+                        "natural numbers have no negatives".to_string(),
+                    )
+                    .note("add `import std/integers.ctea` and give the numbers the type `Int`"));
+                };
+                let x = self.expr(scope, inner, Some(&ty))?;
+                let neg = self.builtin(&format!("{name}.neg"), span)?;
+                let term = self.app(&neg, &x, span)?;
                 self.expect(term, expected, span)
             }
             Expr::SetLit(elems, _) => {
@@ -617,6 +644,7 @@ impl<'e> Elab<'e> {
         op: BinOp,
         lhs: &Expr,
         rhs: &Expr,
+        expected: Option<&Type>,
         span: Span,
     ) -> Result<Term> {
         let kernel = |r: hol_kernel::Result<Term>| r.map_err(|e| Diagnostic::new(span, e.message));
@@ -632,7 +660,11 @@ impl<'e> Elab<'e> {
                 })
             }
             BinOp::Eq => {
-                let a = self.expr(scope, lhs, None)?;
+                let numbers = self
+                    .has_other_numbers()
+                    .then(|| self.operand_type(scope, &[lhs, rhs], None))
+                    .filter(|ty| self.other_number_type(Some(ty)).is_some());
+                let a = self.expr(scope, lhs, numbers.as_ref())?;
                 let a_ty = a.ty().clone();
                 let b = match self.expr(scope, rhs, Some(&a_ty)) {
                     Ok(b) => b,
@@ -656,6 +688,25 @@ impl<'e> Elab<'e> {
                 kernel(Term::eq(&a, &b))
             }
             BinOp::Mem => {
+                // In `2 in S` the set says which kind of number `2` is.
+                if self.has_other_numbers() && is_calculation(lhs) {
+                    let elem = self.unifier.fresh();
+                    let known = self.unifier.clone();
+                    if self
+                        .expr(scope, rhs, Some(&Type::set(elem.clone())))
+                        .is_ok()
+                    {
+                        let elem = self.unifier.zonk(&elem);
+                        if self.other_number_type(Some(&elem)).is_some() {
+                            let x = self.expr(scope, lhs, Some(&elem))?;
+                            let set = self.expr(scope, rhs, Some(&Type::set(elem)))?;
+                            let mem = self.builtin(MEM, span)?;
+                            let t = self.app(&mem, &x, span)?;
+                            return self.app(&t, &set, span);
+                        }
+                    }
+                    self.unifier = known;
+                }
                 let x = self.expr(scope, lhs, None)?;
                 let want = Type::set(x.ty().clone());
                 let set = self.expr(scope, rhs, Some(&want))?;
@@ -681,7 +732,7 @@ impl<'e> Elab<'e> {
                     )
                     .note("add `logic fol_nat` at the top of the file to enable `Nat`"));
                 }
-                let name = match op {
+                let operation = match op {
                     BinOp::Add => "add",
                     BinOp::Mul => "mul",
                     BinOp::Sub => "sub",
@@ -689,6 +740,27 @@ impl<'e> Elab<'e> {
                     BinOp::Le => "le",
                     _ => "lt",
                 };
+                if self.has_other_numbers() {
+                    let relation = matches!(op, BinOp::Le | BinOp::Lt);
+                    let expected = expected.filter(|_| !relation);
+                    let operands: &[&Expr] = if op == BinOp::Pow {
+                        &[lhs]
+                    } else {
+                        &[lhs, rhs]
+                    };
+                    let ty = self.operand_type(scope, operands, expected);
+                    if let Some(numbers) = self.other_number_type(Some(&ty)) {
+                        let f = self.builtin(&format!("{numbers}.{operation}"), span)?;
+                        let a = self.expr(scope, lhs, Some(&ty))?;
+                        let t = self.app(&f, &a, span)?;
+                        // An exponent is a natural number.
+                        let nat = Type::con("Nat", vec![]);
+                        let right = if op == BinOp::Pow { &nat } else { &ty };
+                        let b = self.expr(scope, rhs, Some(right))?;
+                        return self.app(&t, &b, span);
+                    }
+                }
+                let name = operation;
                 // Powers are defined in the library, not built in.
                 if op == BinOp::Pow && self.env.constant(name).is_none() {
                     return Err(Diagnostic::new(
@@ -710,6 +782,78 @@ impl<'e> Elab<'e> {
                 let b = self.expr(scope, rhs, Some(&nat))?;
                 let t = self.app(&f, &a, span)?;
                 self.app(&t, &b, span)
+            }
+        }
+    }
+
+    /// Whether a library has declared number types besides `Nat`.
+    fn has_other_numbers(&self) -> bool {
+        crate::num::NUMBER_TYPES
+            .iter()
+            .any(|ty| self.is_number_type(ty))
+    }
+
+    fn is_number_type(&self, ty: &str) -> bool {
+        let of = Name::new(&format!("{ty}.of"));
+        self.env.constant_by_exact_name(&of).is_some()
+    }
+
+    /// The name of a number type other than `Nat`.
+    fn other_number_type(&self, ty: Option<&Type>) -> Option<&'static str> {
+        match self.unifier.zonk(ty?) {
+            Type::Con(name, _) => crate::num::NUMBER_TYPES
+                .into_iter()
+                .find(|ty| *ty == name.as_str() && self.is_number_type(ty)),
+            Type::Var(_) => None,
+        }
+    }
+
+    /// The type of number in a calculation: what the context expects, or
+    /// what the first operand with a type of its own has. A numeral takes
+    /// the type of its neighbours, and `Nat` when nothing else says.
+    fn operand_type(
+        &mut self,
+        scope: &mut Scope,
+        operands: &[&Expr],
+        expected: Option<&Type>,
+    ) -> Type {
+        if let Some(name) = self.other_number_type(expected) {
+            return Type::con(name, vec![]);
+        }
+        let nat = Type::con("Nat", vec![]);
+        if expected.is_some_and(|ty| self.unifier.zonk(ty) == nat) {
+            return nat;
+        }
+        for operand in operands {
+            if let Some(ty) = self.own_type(scope, operand) {
+                return ty;
+            }
+        }
+        if operands.iter().any(|e| has_negative(e)) {
+            for name in crate::num::NUMBER_TYPES {
+                if self.is_number_type(name) {
+                    return Type::con(name, vec![]);
+                }
+            }
+        }
+        nat
+    }
+
+    fn own_type(&mut self, scope: &mut Scope, expr: &Expr) -> Option<Type> {
+        match expr {
+            Expr::Num(..) => None,
+            Expr::Neg(inner, _) => self.own_type(scope, inner),
+            Expr::Binary(BinOp::Add | BinOp::Sub | BinOp::Mul, a, b, _) => {
+                self.own_type(scope, a).or_else(|| self.own_type(scope, b))
+            }
+            Expr::Binary(BinOp::Pow, a, _, _) => self.own_type(scope, a),
+            _ => {
+                let before = self.unifier.clone();
+                let ty = self
+                    .expr(scope, expr, None)
+                    .map(|t| self.unifier.zonk(t.ty()));
+                self.unifier = before;
+                ty.ok().filter(|ty| matches!(ty, Type::Con(..)))
             }
         }
     }
@@ -752,6 +896,22 @@ impl<'e> Elab<'e> {
             });
         }
         Ok(result.expect("non-empty literal"))
+    }
+}
+
+fn is_calculation(e: &Expr) -> bool {
+    match e {
+        Expr::Num(..) | Expr::Neg(..) => true,
+        Expr::Binary(op, ..) => matches!(op, BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Pow),
+        _ => false,
+    }
+}
+
+fn has_negative(e: &Expr) -> bool {
+    match e {
+        Expr::Neg(..) => true,
+        Expr::Binary(_, a, b, _) => has_negative(a) || has_negative(b),
+        _ => false,
     }
 }
 

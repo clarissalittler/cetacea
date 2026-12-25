@@ -432,6 +432,147 @@ theorem bagels : HasCard(Distributions(5, 12), 1820) := by
 `,
   },
   {
+    name: "Integers, remainders and primes",
+    source: `logic hol
+import std/divisibility.ctea
+
+-- Integers: negative numbers, divisibility, remainders and primes.
+-- Once the library is imported, \`+\`, \`-\`, \`*\`, \`<=\`, numerals and \`-x\`
+-- work on \`Int\` as they do on \`Nat\`.
+
+theorem square_of_sum (x y : Int) : (x + y) * (x + y) = x * x + 2 * x * y + y * y := by
+  arith
+
+theorem between (x y : Int) : x - y <= 3 -> y < -2 -> x <= 0 := by
+  arith
+
+-- Statements about particular numbers are settled by working them out.
+theorem remainder_of_negative : mod(-7, 3) = 2 := by
+  decide
+
+theorem seventeen_divides : Divides(17, 221) /\\ not Divides(17, 222) := by
+  decide
+
+theorem ninety_seven : Prime(97) := by
+  decide
+
+-- An existence proof names its witness.
+theorem divides_example (a b : Int) : Divides(6, a) -> Divides(3, a + 9 * b) := by
+  intro h
+  obtain k hk := h
+  exists 2 * k + 3 * b
+  arith
+
+theorem odd_times_odd (a b : Int) : Odd(a) -> Odd(b) -> Odd(a * b) := by
+  intro ha
+  intro hb
+  obtain j hj := ha
+  obtain k hk := hb
+  exists 2 * j * k + j + k
+  rewrite -> hj
+  rewrite -> hk
+  arith
+
+-- \`arith\` knows what a remainder is.
+theorem last_bit (n : Int) : mod(n, 4) = 3 -> mod(n, 2) = 1 := by
+  arith
+
+-- Three consecutive integers: one of them is a multiple of 3.
+theorem one_of_three (n : Int)
+  : mod(n, 3) = 0 \\/ (mod(n + 1, 3) = 0 \\/ mod(n + 2, 3) = 0) := by
+  have rem : mod(n, 3) = 0 \\/ (mod(n, 3) = 1 \\/ mod(n, 3) = 2) := by
+    arith
+  cases rem with
+  | left zero_left =>
+      arith
+  | right more =>
+      cases more with
+      | left one_left =>
+          arith
+      | right two_left =>
+          arith
+
+-- Clock arithmetic.
+theorem clock : Cong(12, 9 + 7, 4) := by
+  decide
+
+theorem last_digit_of_power (n : Nat) : Cong(5, 6 ^ n, 1) := by
+  induction n with
+  | zero =>
+      decide
+  | succ k ih =>
+      have step := cong_mul ih (cong_refl {d := 5; x := 6})
+      have six : Cong(5, 1 * 6, 1) := by
+        decide
+      exact cong_trans step six
+
+-- Euclid: there is always a larger prime. \`product(n)\` is a multiple of
+-- everything from 1 to \`n\`, so no prime up to \`n\` divides \`product(n) + 1\`.
+defrec product (n : Nat) : Int on n
+| zero => 1
+| succ k => product(k) * Int.of(k + 1)
+
+theorem product_pos (n : Nat) : 0 < product(n) := by
+  induction n with
+  | zero =>
+      decide
+  | succ k ih =>
+      unfold product
+      apply Int.mul_pos ih
+      arith
+
+theorem divides_product (n : Nat)
+  : forall d : Int, 0 < d -> d <= Int.of(n) -> Divides(d, product(n)) := by
+  induction n with
+  | zero =>
+      intro d
+      intro h
+      intro k
+      exfalso
+      arith
+  | succ j ih =>
+      intro d
+      intro h
+      intro small
+      unfold product
+      have cases_d : d <= Int.of(j) \\/ d = Int.of(j + 1) := by
+        arith
+      cases cases_d with
+      | left low =>
+          exact divides_mul (ih d h low)
+      | right top =>
+          rewrite <- top
+          exact divides_mul_left divides_refl
+
+theorem larger_prime (n : Nat) : exists p : Int, Prime(p) /\\ Int.of(n) < p := by
+  have big : 1 < product(n) + 1 := by
+    have pos := product_pos {n := n}
+    arith
+  obtain p hp := prime_divisor big
+  exists p
+  split
+  exact hp.left
+  have either : p <= Int.of(n) \\/ Int.of(n) < p := by
+    arith
+  cases either with
+  | left no =>
+      exfalso
+      have more_than_one := hp.left.left
+      have pos : 0 < p := by
+        arith
+      have one := divides_sub hp.right (divides_product p pos no)
+      have same : product(n) + 1 - product(n) = 1 := by
+        arith
+      rewrite -> same at one
+      have unit : 0 < (1 : Int) := by
+        decide
+      have low := divides_le unit one
+      arith
+  | right yes =>
+      exact yes
+`,
+  },
+  {
     name: "Classical reasoning",
     source: `-- Constructive mode rejects excluded middle; classical mode allows it.
 

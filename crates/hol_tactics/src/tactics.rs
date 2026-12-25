@@ -1117,6 +1117,12 @@ impl<'a> Runner<'a> {
         };
         if let Some((a, b)) = concl.dest_or() {
             let ok_shape = arm_names == ["left", "right"] || arm_names == ["inl", "inr"];
+            if arm_names == ["right", "left"] || arm_names == ["inr", "inl"] {
+                return Err(Diagnostic::new(
+                    span,
+                    format!("put the `{}` case first", arm_names[1]),
+                ));
+            }
             if !ok_shape || arms.iter().any(|(_, b)| b.len() != 1) {
                 return Err(Diagnostic::new(
                     span,

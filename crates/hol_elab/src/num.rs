@@ -115,3 +115,16 @@ pub fn is_digit(term: &Term) -> bool {
     term.as_app()
         .is_some_and(|(f, _)| f.is_const_named(BIT0) || f.is_const_named(BIT1))
 }
+
+/// The number types other than `Nat`. A library file declares each one,
+/// with its operations named `Int.add` and so on, and the ordinary
+/// symbols then work on it.
+pub const NUMBER_TYPES: [&str; 2] = ["Int", "Real"];
+
+/// `("Int", "add")` for `Int.add`, for the operations that have symbols.
+pub fn number_operation(name: &str) -> Option<(&str, &str)> {
+    let (ty, op) = name.split_once('.')?;
+    let known = NUMBER_TYPES.contains(&ty)
+        && matches!(op, "add" | "sub" | "mul" | "neg" | "pow" | "le" | "lt");
+    known.then_some((ty, op))
+}

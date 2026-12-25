@@ -303,6 +303,11 @@ impl Env {
     }
 
     pub fn add_def(&mut self, info: DefInfo) {
+        // The operations on integers and real numbers stay as written;
+        // `arith` and evaluation know what they mean.
+        if crate::num::number_operation(info.name.as_str()).is_some() {
+            self.set_opaque(info.name.clone());
+        }
         self.defs.insert(info.name.clone(), info);
     }
 

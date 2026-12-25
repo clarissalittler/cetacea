@@ -24,6 +24,7 @@ use hol_kernel::{
 
 use crate::arith::Arith;
 use crate::conv::{head_unfold, normalize, rewrite_children, rewrite_root, rhs, Rules};
+use crate::eval::is_ground;
 use crate::num::{both, under};
 use crate::unify::{is_meta_name, Subst};
 
@@ -131,8 +132,8 @@ fn has_meta(t: &Term) -> bool {
     t.free_var_names().iter().any(is_meta_name)
 }
 
-fn is_nat(ty: &Type) -> bool {
-    matches!(ty, Type::Con(name, _) if name.as_str() == "Nat")
+fn is_number(ty: &Type) -> bool {
+    matches!(ty, Type::Con(name, _) if matches!(name.as_str(), "Nat" | "Int" | "Real"))
 }
 
 impl<'a> Auto<'a> {
@@ -667,6 +668,14 @@ impl<'a> Auto<'a> {
             let inner = self.search(ctx, goal, depth)?;
             return inner.map(|thm| exists_elim(&ex, &var, &thm)).transpose();
         }
+        // Nothing unknown is left: work it out.
+        if self.arith.is_some() && is_ground(goal) {
+            if let Some(conv) = self.rules.evaluator.as_ref().and_then(|e| e.evaluate(goal)) {
+                if rhs(&conv).is_true() {
+                    return eq_mp(&sym(&conv)?, &true_intro()).map(Some);
+                }
+            }
+        }
         // Goals that can only be proved one way.
         if let Some((p, q)) = goal.dest_and() {
             let Some(left) = self.search(ctx.clone(), p, depth)? else {
@@ -755,14 +764,14 @@ impl<'a> Auto<'a> {
             }
         }
         if let Some((a, _)) = goal.dest_eq() {
-            if is_nat(a.ty()) {
+            if is_number(a.ty()) {
                 return self.by_arithmetic(&ctx, goal);
             }
         } else if goal
             .strip_app()
             .1
             .first()
-            .is_some_and(|a| is_nat(a.ty()) && !compound)
+            .is_some_and(|a| is_number(a.ty()) && !compound)
         {
             if let Some(thm) = self.by_arithmetic(&ctx, goal)? {
                 return Ok(Some(thm));
@@ -805,7 +814,7 @@ impl<'a> Auto<'a> {
                     .strip_app()
                     .1
                     .first()
-                    .is_some_and(|a| is_nat(a.ty()))
+                    .is_some_and(|a| is_number(a.ty()))
             })
             .map(|p| ctx.known[p].clone())
             .collect();

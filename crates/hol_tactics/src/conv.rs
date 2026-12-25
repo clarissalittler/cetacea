@@ -439,11 +439,10 @@ pub fn eta_norm_conv(t: &Term) -> hol_kernel::Result<Thm> {
 
 /// Whether `t` is a number still to be worked out, with no unknowns.
 fn is_closed_calculation(t: &Term) -> bool {
-    matches!(t.ty(), Type::Con(name, _) if name.as_str() == "Nat")
-        && t.strip_app()
-            .0
-            .as_const()
-            .is_some_and(|(name, _)| !matches!(name.as_str(), "zero" | "succ"))
+    matches!(t.ty(), Type::Con(name, _) if matches!(name.as_str(), "Nat" | "Int"))
+        && t.strip_app().0.as_const().is_some_and(|(name, _)| {
+            !matches!(name.as_str(), "zero" | "succ" | "Int.of" | "Int.negSucc")
+        })
         && !hol_elab::num::is_digit(t)
         && is_ground(t)
 }

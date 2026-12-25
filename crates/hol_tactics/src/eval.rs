@@ -20,12 +20,12 @@ use hol_elab::num::numeral_value;
 use hol_elab::Env;
 use hol_kernel::{
     assume, beta, beta_norm_conv, eq_mp, forall_elim, forall_intro, funext, iff_intro, imp_elim,
-    imp_intro, inst_type, mk_comb, refl, trans, DatatypeInfo, Name, Result, Term, TermView, Thm,
-    Type, TypeSubst, MEM, SET, SET_OF,
+    imp_intro, inst, inst_type, mk_comb, refl, trans, DatatypeInfo, Name, Result, Term, TermView,
+    Thm, Type, TypeSubst, MEM, SET, SET_OF,
 };
 
 use crate::conv::rhs;
-use crate::num::{both, under, Num};
+use crate::num::{both, under, Lemmas, Num};
 use crate::simp_rules::{case_rules, datatype_rules_for, reflexivity_rule, PROPOSITIONAL_RULES};
 
 /// How deeply evaluation may nest. Each level costs stack, and the
@@ -66,6 +66,11 @@ pub struct Evaluator {
     mem_set_of: Option<Thm>,
     set_ext: Option<Thm>,
     rules: BTreeMap<String, Thm>,
+    /// `decide_P : P(x) <-> Q(x)` tells how to work out a definition `P`
+    /// that cannot be computed as it stands, by the name of `P`.
+    methods: BTreeMap<Name, Thm>,
+    /// `Nat.div_by` and `Nat.mod_by`, once a library has proved them.
+    division: Lemmas,
     calls: RefCell<HashMap<Term, Thm>>,
     depth: Cell<u32>,
     steps: Cell<u64>,
@@ -138,6 +143,14 @@ impl Evaluator {
             mem_set_of: env.theory().theorem(hol_kernel::MEM_SET_OF).cloned(),
             set_ext: env.theory().theorem(hol_kernel::SET_EXT).cloned(),
             rules,
+            methods: env
+                .theorems()
+                .filter_map(|info| {
+                    let name = info.name.as_str().strip_prefix("decide_")?;
+                    Some((Name::new(name), info.thm.clone()))
+                })
+                .collect(),
+            division: Lemmas::collect(env, "Nat.divide_"),
             calls: RefCell::default(),
             depth: Cell::new(0),
             steps: Cell::new(0),
@@ -160,6 +173,14 @@ impl Evaluator {
         let thm = self.evaluate(t)?;
         if thm.concl().dest_eq()?.1.ty() == &Type::con("Nat", vec![]) {
             return trans(&thm, &self.num.to_shown(&rhs(&thm)).ok()?).ok();
+        }
+        // An integer is one constructor around a natural number.
+        let value = rhs(&thm);
+        if let Some((sign, n)) = value.as_app() {
+            if value.ty() == &Type::con("Int", vec![]) && numeral_value(n).is_some() {
+                let shown = under(sign, &self.num.to_shown(n).ok()?).ok()?;
+                return trans(&thm, &shown).ok();
+            }
         }
         Some(thm)
     }
@@ -249,6 +270,11 @@ impl Evaluator {
             if let Some(result) = self.arithmetic(t, name.as_str(), head, &args) {
                 return result;
             }
+            if matches!(name.as_str(), "Nat.div" | "Nat.mod") && args.len() == 2 {
+                if let Some(thm) = self.divide(name.as_str(), head, &args) {
+                    return Some(thm);
+                }
+            }
             if self.is_constructor(t.ty(), name) {
                 let mut thm = refl(head).ok()?;
                 for arg in &args {
@@ -271,11 +297,111 @@ impl Evaluator {
                 return trans(&inputs, known).ok();
             }
         }
+        if is_recursive {
+            self.count_up(&call);
+        }
         let answer = self.then(self.head_step(&call)?)?;
         if is_recursive {
             self.calls.borrow_mut().insert(call, answer.clone());
         }
         trans(&inputs, &answer).ok()
+    }
+
+    /// `|- n mod d = r` from `d * q + r = n`, rather than by counting.
+    fn divide(&self, name: &str, head: &Term, args: &[&Term]) -> Option<Thm> {
+        let (a, b) = (self.eval(args[0])?, self.eval(args[1])?);
+        let step = both(head, &a, &b).ok()?;
+        let (n, d) = (rhs(&a), rhs(&b));
+        let (vn, vd) = (numeral_value(&n)?, numeral_value(&d)?);
+        if vd.bits() == 0 {
+            return None;
+        }
+        let q = self.num.lit(&(&vn / &vd)).ok()?;
+        let r = self.num.lit(&(&vn % &vd)).ok()?;
+        let product = self.num.mul(&d, &q).ok()?;
+        let shifted = both(&self.num.add, &product, &refl(&r).ok()?).ok()?;
+        let whole = trans(&shifted, &self.num.add(&rhs(&product), &r).ok()?).ok()?;
+        let small = Num::is_true(&self.num.lt(&r, &d).ok()?).ok()?;
+        let lemma = name.strip_prefix("Nat.")?;
+        let result = self
+            .division
+            .apply(lemma, &[&n, &d, &q, &r], &[&whole, &small])
+            .ok()?;
+        trans(&step, &result).ok()
+    }
+
+    /// Recursion on a large number would nest as deeply as the number is
+    /// large. Working up to it in strides leaves the values the recursion
+    /// needs in the table of known calls.
+    fn count_up(&self, call: &Term) {
+        const STRIDE: u32 = 100;
+        const MOST: u32 = 20_000;
+        let (head, args) = call.strip_app();
+        let Some(rec_arg) = head
+            .as_const()
+            .and_then(|(name, _)| self.equations_of(name))
+            .map(|equations| equations.rec_arg)
+        else {
+            return;
+        };
+        let Some(n) = args.get(rec_arg).and_then(|arg| numeral_value(arg)) else {
+            return;
+        };
+        let Ok(n) = u32::try_from(&n) else { return };
+        // The recursion itself also lands here, one below a stride's end.
+        if n <= STRIDE || n > MOST || self.depth.get() + n < MAX_DEPTH / 4 {
+            return;
+        }
+        let at = |k: u32| -> Option<Term> {
+            let mut term = head.clone();
+            for (i, arg) in args.iter().enumerate() {
+                let arg = if i == rec_arg {
+                    self.num.small(k).ok()?
+                } else {
+                    (*arg).clone()
+                };
+                term = Term::app(&term, &arg).ok()?;
+            }
+            Some(term)
+        };
+        let below = at(n - 1).is_some_and(|t| self.calls.borrow().contains_key(&t));
+        let nearby = (n / STRIDE) * STRIDE;
+        let started = at(nearby).is_some_and(|t| self.calls.borrow().contains_key(&t));
+        if below || started {
+            return;
+        }
+        for k in (STRIDE..n).step_by(STRIDE as usize) {
+            let Some(term) = at(k) else { return };
+            if self.calls.borrow().contains_key(&term) {
+                continue;
+            }
+            let Some(step) = self.head_step(&term) else {
+                return;
+            };
+            let Some(value) = self.then(step) else { return };
+            self.calls.borrow_mut().insert(term, value);
+        }
+    }
+
+    /// `|- P(args) = Q(args)` from the library's `decide_P`.
+    fn method(&self, name: &Name, ty: &Type, args: &[&Term]) -> Option<Thm> {
+        let method = self.methods.get(name)?;
+        let (generic, params) = method.concl().dest_eq()?.0.strip_app();
+        if generic.as_const()?.0 != name || params.len() != args.len() {
+            return None;
+        }
+        let mut types = TypeSubst::new();
+        if !Type::match_against(generic.ty(), ty, &mut types) {
+            return None;
+        }
+        let method = inst_type(method, &types);
+        let params = method.concl().dest_eq()?.0.strip_app().1;
+        let values: Vec<(Term, Term)> = params
+            .iter()
+            .zip(args)
+            .map(|(param, arg)| ((*param).clone(), (*arg).clone()))
+            .collect();
+        inst(&method, &values).ok()
     }
 
     /// One reduction at the head of an application whose arguments are
@@ -287,6 +413,9 @@ impl Evaluator {
             return over(first, &args[1..]).ok();
         }
         let (name, ty) = head.as_const()?;
+        if let Some(step) = self.method(name, ty, &args) {
+            return Some(step);
+        }
         if let Some(definition) = self.definitions.get(name) {
             let (generic, _) = definition.concl().dest_eq()?;
             let mut types = TypeSubst::new();

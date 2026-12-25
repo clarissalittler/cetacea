@@ -110,6 +110,8 @@ fn list_elements(t: &Term) -> Option<Vec<&Term>> {
 
 fn infix_symbol(name: &str, ty: &Type) -> Option<(&'static str, u8, bool)> {
     // (symbol, precedence, right associative)
+    let other_numbers = crate::num::number_operation(name);
+    let name = other_numbers.map_or(name, |(_, op)| op);
     Some(match name {
         // Conjunction and disjunction parse right-associatively but print
         // nested groups with explicit parentheses, as textbooks do.
@@ -129,7 +131,7 @@ fn infix_symbol(name: &str, ty: &Type) -> Option<(&'static str, u8, bool)> {
         "add" => ("+", PREC_ADD, false),
         "sub" => ("-", PREC_ADD, false),
         "mul" => ("*", PREC_MUL, false),
-        "pow" if is_nat_operation(ty) => ("^", PREC_POW, true),
+        "pow" if other_numbers.is_some() || is_nat_operation(ty) => ("^", PREC_POW, true),
         "le" => ("<=", PREC_REL, false),
         "lt" => ("<", PREC_REL, false),
         _ => return None,
@@ -208,6 +210,26 @@ impl Printer<'_> {
             });
         }
         let (head, args) = t.strip_app();
+        if let (Some((name, _)), [arg]) = (head.as_const(), args.as_slice()) {
+            let value = crate::num::numeral_value(arg);
+            match (name.as_str(), value) {
+                ("Int.of" | "Real.of", Some(n)) => {
+                    self.out.push_str(&n.to_string());
+                    return;
+                }
+                ("Int.negSucc", Some(n)) => {
+                    let n = n + 1u32;
+                    return self.paren(prec > PREC_MUL, |p| p.out.push_str(&format!("-{n}")));
+                }
+                ("Int.neg" | "Real.neg", _) => {
+                    return self.paren(prec > PREC_MUL, |p| {
+                        p.out.push('-');
+                        p.term(arg, PREC_POW);
+                    });
+                }
+                _ => {}
+            }
+        }
         if let Some((name, ty)) = head.as_const() {
             if let Some(elements) = list_elements(t) {
                 self.out.push('[');

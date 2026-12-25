@@ -711,6 +711,11 @@ impl<'a> Arith<'a> {
                     return Ok(Normal::Plain(trans(&trans(&step, &as_sum)?, &sum)?, p));
                 }
             }
+            // `-(n + 1)`, the way a negative number is stored.
+            if f.is_const_named("Int.negSucc") {
+                let step = t.lemmas.get("neg_succ", &[a])?;
+                return self.after(index, step);
+            }
             // The inclusion of a sum is the sum of the inclusions.
             if t.inject.as_ref() == Some(f) {
                 for (op, name) in [(&self.num.add, "num_add"), (&self.num.mul, "num_mul")] {
