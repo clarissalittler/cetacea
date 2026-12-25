@@ -612,3 +612,30 @@ fn recursive_equations_compute_by_rewriting() {
     );
     assert!(result.tags().is_empty());
 }
+
+/// Admitting `small 0 = (forall x y : A. x = y)` for `small : Nat -> Prop`
+/// would prove that statement about one type equal to it about another,
+/// and so `False` from any type with a single value.
+#[test]
+fn recursive_equations_cannot_hide_a_type_variable() {
+    let (mut theory, _) = nat_theory();
+    let ty = Type::fun(nat(), Type::prop());
+    theory.new_const("small", ty.clone()).unwrap();
+    let small = theory.constant("small", ty).unwrap();
+    let a = Type::var("A");
+    let (x, y) = (Term::free("x", a.clone()), Term::free("y", a));
+    let n = Term::free("n", nat());
+    let hidden = Term::foralls(&[x.clone(), y.clone()], &Term::eq(&x, &y).unwrap()).unwrap();
+    let at = |t: &Term| Term::app(&small, t).unwrap();
+    let base = Term::eq(&at(&zero(&theory)), &hidden).unwrap();
+    let step = Term::eq(&at(&succ(&theory, &n)), &Term::true_()).unwrap();
+    let err = theory
+        .new_recfun(&[RecFunSpec {
+            name: "small".into(),
+            rec_arg: 0,
+            equations: vec![base, Term::forall(&n, &step).unwrap()],
+        }])
+        .unwrap_err();
+    assert!(err.message.contains("type variable `A`"), "{err}");
+    assert!(!theory.is_defined(&"small".into()));
+}

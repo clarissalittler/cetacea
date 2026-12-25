@@ -1,0 +1,65 @@
+logic hol
+
+import std/isomorphism.ctea
+
+-- Graphs whose edges have names. This one has three towns and four roads:
+-- two different roads between Alder and Birch, one from Birch to Cedar,
+-- and a scenic loop that starts and ends at Cedar.
+
+data Town
+| alder
+| birch
+| cedar
+
+data Road
+| highway
+| backroad
+| bridge
+| scenic
+
+defrec roadEnds (r : Road) : Prod Town Town
+| highway => (alder, birch)
+| backroad => (alder, birch)
+| bridge => (birch, cedar)
+| scenic => (cedar, cedar)
+
+def towns : Graph Town Road
+  := graph({ t : Town | True }, { r : Road | True }, roadEnds)
+
+-- A walk is the list of its steps: which road, and the town it leads to.
+theorem there_and_back : Circuit(towns, alder, [(highway, birch), (backroad, alder)]) := by
+  auto
+
+-- The loop is a circuit by itself.
+theorem loop_circuit : Circuit(towns, cedar, [(scenic, cedar)]) := by
+  auto
+
+theorem not_a_tree : not Tree(towns) := by
+  intro h
+  unfold Tree at h
+  have free := h.right
+  unfold CircuitFree at free
+  exact free cedar [(scenic, cedar)] loop_circuit
+
+-- The loop puts two ends at Cedar and the bridge a third.
+theorem cedar_degree : HasDegree(towns, cedar, 3) := by
+  apply degree_by_list {l := [(scenic, start), (scenic, finish), (bridge, finish)]}
+  decide
+
+-- The handshake theorem rules graphs out by counting alone: the degrees
+-- add up to an even number.
+theorem no_nine_of_degree_five (V E : Type) (G : Graph V E) (l : List V) (n : Nat)
+  : IsGraph(G) -> Nodup(l) -> (forall v : V, v in verts(G) <-> elem(v, l)) -> length(l) = 9
+    -> HasCard(edges(G), n) -> not (forall v : V, elem(v, l) -> HasDegree(G, v, 5)) := by
+  intro hg
+  intro nd
+  intro hl
+  intro nine
+  intro he
+  intro hd
+  have all : forall v : V, v in verts(G) -> elem(v, l) := by
+    auto
+  have total := handshake {deg := fun v : V => 5} hg nd all hd he
+  rewrite -> sum_const at total
+  rewrite -> nine at total
+  arith

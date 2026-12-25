@@ -100,6 +100,15 @@ pub struct TheoremInfo {
 }
 
 impl TheoremInfo {
+    /// Whether this is one of the lemmas the `arith` tactic and the
+    /// numeral rules are built from, which are not for citing.
+    pub fn is_internal(&self) -> bool {
+        let name = self.name.as_str();
+        ["Nat.num_", "Nat.arith_", "Int.arith_", "Real.arith_"]
+            .iter()
+            .any(|prefix| name.starts_with(prefix))
+    }
+
     pub fn type_params(&self) -> Vec<Name> {
         self.params
             .iter()
@@ -294,6 +303,11 @@ impl Env {
     }
 
     pub fn add_def(&mut self, info: DefInfo) {
+        // The operations on integers and real numbers stay as written;
+        // `arith` and evaluation know what they mean.
+        if crate::num::number_operation(info.name.as_str()).is_some() {
+            self.set_opaque(info.name.clone());
+        }
         self.defs.insert(info.name.clone(), info);
     }
 

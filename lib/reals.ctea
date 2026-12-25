@@ -1,0 +1,1149 @@
+import divisibility.ctea
+
+mode constructive
+
+-- The real numbers. There is no construction here: this file assumes the
+-- properties that textbooks list for the reals (an ordered field in which
+-- every nonempty set with an upper bound has a least one) and proves the
+-- rest from them. A theorem that uses them says so when it is accepted.
+
+sort Real
+
+func Real.of : Nat -> Real
+func Real.add : Real -> Real -> Real
+func Real.mul : Real -> Real -> Real
+func Real.neg : Real -> Real
+func Real.inv : Real -> Real
+pred Real.le(Real, Real)
+
+-- `0` and `1` are real numbers here, and `n + 1` is one more than `n`.
+axiom Real.of_succ (n : Nat) : Real.of(n + 1) = Real.of(n) + 1
+
+axiom Real.add_comm (x y : Real) : x + y = y + x
+axiom Real.add_assoc (x y z : Real) : (x + y) + z = x + (y + z)
+axiom Real.add_zero (x : Real) : x + 0 = x
+axiom Real.add_neg (x : Real) : x + -x = 0
+axiom Real.mul_comm (x y : Real) : x * y = y * x
+axiom Real.mul_assoc (x y z : Real) : (x * y) * z = x * (y * z)
+axiom Real.one_mul (x : Real) : 1 * x = x
+axiom Real.mul_inv (x : Real) : not (x = 0) -> x * Real.inv(x) = 1
+axiom Real.add_mul (a b c : Real) : (a + b) * c = a * c + b * c
+axiom Real.zero_ne_one : not (0 = (1 : Real))
+
+def Real.lt (x y : Real) : Prop := x <= y /\ not (x = y)
+
+axiom Real.le_or_lt (x y : Real) : x <= y \/ y < x
+axiom Real.le_antisymm (x y : Real) : x <= y -> y <= x -> x = y
+axiom Real.le_trans (x y z : Real) : x <= y -> y <= z -> x <= z
+axiom Real.add_le_add (x y z : Real) : x <= y -> x + z <= y + z
+axiom Real.mul_nonneg (x y : Real) : 0 <= x -> 0 <= y -> 0 <= x * y
+
+def UpperBound (S : Set Real) (b : Real) : Prop := forall x : Real, x in S -> x <= b
+
+axiom Real.complete (S : Set Real) (a b : Real)
+  : a in S -> UpperBound(S, b)
+    -> exists s : Real, UpperBound(S, s) /\ (forall t : Real, UpperBound(S, t) -> s <= t)
+
+def Real.sub (x y : Real) : Real := x + -y
+
+def Real.div (x y : Real) : Real := x * Real.inv(y)
+
+defrec Real.pow (x : Real) (n : Nat) : Real on n
+| zero => 1
+| succ k => Real.pow(x, k) * x
+
+-- What `arith` needs, as for the integers.
+theorem Real.arith_add_assoc (a b c : Real) : (a + b) + c = a + (b + c) := by
+  exact Real.add_assoc
+
+theorem Real.arith_eq_cancel (a b c : Real) : a + c = b + c <-> a = b := by
+  split
+  intro h
+  have back : forall x : Real, (x + c) + -c = x := by
+    intro x
+    rewrite -> Real.add_assoc
+    rewrite -> Real.add_neg
+    exact Real.add_zero
+  rewrite <- back a
+  rewrite -> h
+  exact back b
+  intro h
+  rewrite -> h
+  refl
+
+theorem Real.zero_mul (a : Real) : 0 * a = 0 := by
+  rewrite <- Real.arith_eq_cancel {a := 0 * a; b := 0; c := 0 * a}
+  rewrite <- Real.add_mul
+  rewrite -> Real.add_zero
+  rewrite -> Real.add_comm
+  rewrite -> Real.add_zero
+  refl
+
+theorem Real.arith_add_left_comm (a b c : Real) : a + (b + c) = b + (a + c) := by
+  rewrite <- Real.add_assoc {x := a; y := b; z := c}
+  rewrite -> Real.add_comm {x := a; y := b}
+  exact Real.add_assoc
+
+theorem Real.arith_add_zero (a : Real) : a + 0 = a := by
+  exact Real.add_zero
+
+theorem Real.arith_zero_add (a : Real) : 0 + a = a := by
+  rewrite -> Real.add_comm
+  exact Real.add_zero
+
+theorem Real.arith_zero_mul (a : Real) : 0 * a = 0 := by
+  exact Real.zero_mul
+
+theorem Real.arith_mul_comm (a b : Real) : a * b = b * a := by
+  exact Real.mul_comm
+
+theorem Real.arith_mul_assoc (a b c : Real) : (a * b) * c = a * (b * c) := by
+  exact Real.mul_assoc
+
+theorem Real.arith_mul_left_comm (a b c : Real) : a * (b * c) = b * (a * c) := by
+  rewrite <- Real.mul_assoc {x := a; y := b; z := c}
+  rewrite -> Real.mul_comm {x := a; y := b}
+  exact Real.mul_assoc
+
+theorem Real.arith_add_mul (a b c : Real) : (a + b) * c = a * c + b * c := by
+  exact Real.add_mul
+
+theorem Real.arith_mul_add (a b c : Real) : a * (b + c) = a * b + a * c := by
+  rewrite -> Real.mul_comm {x := a; y := b + c}
+  rewrite -> Real.add_mul
+  rewrite -> Real.mul_comm {x := b; y := a}
+  rewrite -> Real.mul_comm {x := c; y := a}
+  refl
+
+theorem Real.arith_atom (x : Real) : x = 1 * x + 0 := by
+  rewrite -> Real.one_mul
+  rewrite -> Real.add_zero
+  refl
+
+theorem Real.arith_add_swap (a b c d : Real) : (a + b) + (c + d) = (a + c) + (b + d) := by
+  rewrite -> Real.add_assoc {x := a; y := b; z := c + d}
+  rewrite -> Real.arith_add_left_comm {a := b; b := c; c := d}
+  rewrite <- Real.add_assoc {x := a; y := c; z := b + d}
+  refl
+
+theorem Real.arith_merge (a b m p q : Real)
+  : (a * m + p) + (b * m + q) = (a + b) * m + (p + q) := by
+  rewrite -> Real.arith_add_swap
+  rewrite -> Real.add_mul
+  refl
+
+theorem Real.arith_scale (c d m p : Real) : c * (d * m + p) = (c * d) * m + c * p := by
+  rewrite -> Real.arith_mul_add
+  rewrite -> Real.mul_assoc
+  refl
+
+theorem Real.arith_mono_scale (c m d n p : Real)
+  : (c * m) * (d * n + p) = (c * d) * (m * n) + (c * m) * p := by
+  rewrite -> Real.arith_mul_add
+  rewrite -> Real.mul_assoc {x := c; y := m; z := d * n}
+  rewrite -> Real.arith_mul_left_comm {a := m; b := d; c := n}
+  rewrite -> Real.mul_assoc {x := c; y := d; z := m * n}
+  refl
+
+theorem Real.arith_mono_const (c m k : Real) : (c * m) * k = (c * k) * m + 0 := by
+  rewrite -> Real.add_zero
+  rewrite -> Real.mul_assoc {x := c; y := m; z := k}
+  rewrite -> Real.mul_comm {x := m; y := k}
+  rewrite -> Real.mul_assoc {x := c; y := k; z := m}
+  refl
+
+-- The order.
+theorem Real.arith_le_self (a : Real) : a <= a := by
+  cases Real.le_or_lt {x := a; y := a} with
+  | left h =>
+      exact h
+  | right h =>
+      unfold Real.lt at h
+      exact h.left
+
+theorem Real.arith_le_of_eq (a b : Real) : a = b -> a <= b := by
+  intro h
+  rewrite -> h
+  exact Real.arith_le_self
+
+theorem Real.arith_ge_of_eq (a b : Real) : a = b -> b <= a := by
+  intro h
+  rewrite -> h
+  exact Real.arith_le_self
+
+theorem Real.arith_antisymm (a b : Real) : a <= b -> b <= a -> a = b := by
+  exact Real.le_antisymm
+
+theorem Real.arith_total (a b : Real) : a <= b \/ b < a := by
+  exact Real.le_or_lt
+
+theorem Real.arith_total_lt (a b : Real) : a < b \/ b <= a := by
+  cases Real.le_or_lt {x := b; y := a} with
+  | left h =>
+      right
+      exact h
+  | right h =>
+      left
+      exact h
+
+theorem Real.arith_eq_cases (a b : Real) : a = b \/ (a < b \/ b < a) := by
+  cases Real.le_or_lt {x := a; y := b} with
+  | left h =>
+      cases Real.le_or_lt {x := b; y := a} with
+      | left k =>
+          left
+          exact Real.le_antisymm h k
+      | right k =>
+          right
+          left
+          exact k
+  | right h =>
+      right
+      right
+      exact h
+
+theorem Real.arith_ne_cases (a b : Real) : not (a = b) -> a < b \/ b < a := by
+  intro h
+  cases Real.arith_eq_cases {a := a; b := b} with
+  | left k =>
+      exfalso
+      exact h k
+  | right k =>
+      exact k
+
+theorem Real.arith_le_cancel (a b c : Real) : a + c <= b + c <-> a <= b := by
+  split
+  intro h
+  have back : forall x : Real, (x + c) + -c = x := by
+    intro x
+    rewrite -> Real.add_assoc
+    rewrite -> Real.add_neg
+    exact Real.add_zero
+  rewrite <- back a
+  rewrite <- back b
+  exact Real.add_le_add h
+  exact Real.add_le_add
+
+theorem Real.arith_lt_cancel (a b c : Real) : a + c < b + c <-> a < b := by
+  unfold Real.lt
+  rewrite -> Real.arith_le_cancel
+  rewrite -> Real.arith_eq_cancel
+  refl
+
+theorem Real.arith_le_comb (a b c d : Real) : a <= b -> c <= d -> a + c <= b + d := by
+  intro h
+  intro k
+  have one : a + c <= b + c := by
+    exact Real.add_le_add h
+  have two : c + b <= d + b := by
+    exact Real.add_le_add k
+  rewrite -> Real.add_comm {x := c; y := b} at two
+  rewrite -> Real.add_comm {x := d; y := b} at two
+  exact Real.le_trans one two
+
+theorem Real.arith_le_lt_comb (a b c d : Real) : a <= b -> c < d -> a + c < b + d := by
+  intro h
+  intro k
+  unfold Real.lt at k
+  unfold Real.lt
+  split
+  exact Real.arith_le_comb h k.left
+  intro same
+  apply k.right
+  apply Real.le_antisymm k.left
+  rewrite <- Real.arith_le_cancel {a := d; b := c; c := a}
+  rewrite -> Real.add_comm {x := c; y := a}
+  rewrite -> same
+  rewrite -> Real.add_comm {x := b; y := d}
+  rewrite -> Real.add_comm {x := d; y := a}
+  rewrite -> Real.add_comm {x := d; y := b}
+  exact Real.add_le_add h
+
+theorem Real.arith_lt_le_comb (a b c d : Real) : a < b -> c <= d -> a + c < b + d := by
+  intro h
+  intro k
+  rewrite -> Real.add_comm {x := a; y := c}
+  rewrite -> Real.add_comm {x := b; y := d}
+  exact Real.arith_le_lt_comb k h
+
+theorem Real.lt_le (a b : Real) : a < b -> a <= b := by
+  intro h
+  unfold Real.lt at h
+  exact h.left
+
+theorem Real.zero_le_one : 0 <= (1 : Real) := by
+  cases Real.le_or_lt {x := 0; y := 1} with
+  | left h =>
+      exact h
+  | right h =>
+      have low := Real.lt_le h
+      have neg : 0 <= (-1 : Real) := by
+        rewrite <- Real.arith_le_cancel {a := 0; b := -1; c := 1}
+        rewrite -> Real.arith_zero_add
+        rewrite -> Real.add_comm {x := -1; y := 1}
+        rewrite -> Real.add_neg
+        exact low
+      have square := Real.mul_nonneg neg neg
+      have back : -1 * -1 = (1 : Real) := by
+        have zero : (1 + -1) * -1 = (0 : Real) := by
+          rewrite -> Real.add_neg
+          exact Real.zero_mul
+        rewrite -> Real.add_mul at zero
+        rewrite -> Real.one_mul at zero
+        rewrite -> Real.add_comm at zero
+        rewrite <- Real.arith_eq_cancel {a := -1 * -1; b := 1; c := -1}
+        rewrite -> Real.add_neg
+        exact zero
+      rewrite -> back at square
+      exact square
+
+-- Natural numbers inside the reals.
+theorem Real.arith_num_add (a b : Nat) : Real.of(a) + Real.of(b) = Real.of(a + b) := by
+  induction b with
+  | zero =>
+      rewrite -> Real.add_zero
+      refl
+  | succ k ih =>
+      rewrite -> Real.of_succ {n := k}
+      rewrite <- Real.add_assoc
+      rewrite -> ih
+      rewrite <- Real.of_succ
+      refl
+
+theorem Real.arith_num_mul (a b : Nat) : Real.of(a) * Real.of(b) = Real.of(a * b) := by
+  induction b with
+  | zero =>
+      rewrite -> Real.mul_comm
+      rewrite -> Real.zero_mul
+      simp
+      refl
+  | succ k ih =>
+      have more : a * succ(k) = a * k + a := by
+        arith
+      rewrite -> more
+      rewrite <- Real.arith_num_add
+      rewrite <- ih
+      rewrite -> Real.of_succ {n := k}
+      rewrite -> Real.arith_mul_add
+      rewrite -> Real.mul_comm {x := Real.of(a); y := 1}
+      rewrite -> Real.one_mul
+      refl
+
+theorem Real.arith_num_nonneg (a : Nat) : 0 <= Real.of(a) := by
+  induction a with
+  | zero =>
+      exact Real.arith_le_self
+  | succ k ih =>
+      rewrite -> Real.of_succ {n := k}
+      have sum := Real.arith_le_comb ih Real.zero_le_one
+      rewrite -> Real.add_zero at sum
+      exact sum
+
+theorem Real.of_mono (a b : Nat) : a <= b -> Real.of(a) <= Real.of(b) := by
+  intro h
+  have split_b : b = (b - a) + a := by
+    arith
+  rewrite -> split_b
+  rewrite <- Real.arith_num_add
+  have up := Real.add_le_add {z := Real.of(a)} (Real.arith_num_nonneg {a := b - a})
+  rewrite -> Real.arith_zero_add at up
+  exact up
+
+theorem Real.arith_num_le (a b : Nat) : Real.of(a) <= Real.of(b) <-> a <= b := by
+  split
+  intro h
+  have either : a <= b \/ b + 1 <= a := by
+    arith
+  cases either with
+  | left yes =>
+      exact yes
+  | right no =>
+      exfalso
+      have above := Real.of_mono no
+      rewrite -> Real.of_succ at above
+      have loop := Real.le_trans above h
+      rewrite -> Real.add_comm at loop
+      have shifted : 1 + Real.of(b) <= 0 + Real.of(b) := by
+        rewrite -> Real.arith_zero_add
+        exact loop
+      rewrite -> Real.arith_le_cancel at shifted
+      exact Real.zero_ne_one (Real.le_antisymm Real.zero_le_one shifted)
+  exact Real.of_mono
+
+theorem Real.arith_num_eq (a b : Nat) : Real.of(a) = Real.of(b) <-> a = b := by
+  split
+  intro h
+  have one := Real.arith_le_of_eq h
+  have two := Real.arith_ge_of_eq h
+  rewrite -> Real.arith_num_le at one
+  rewrite -> Real.arith_num_le at two
+  arith
+  intro h
+  rewrite -> h
+  refl
+
+theorem Real.arith_num_lt (a b : Nat) : Real.of(a) < Real.of(b) <-> a < b := by
+  unfold Real.lt
+  rewrite -> Real.arith_num_le
+  rewrite -> Real.arith_num_eq
+  arith
+
+-- Products.
+theorem Real.mul_left_cancel (a b c : Real) : not (c = 0) -> c * a = c * b -> a = b := by
+  intro h
+  intro same
+  have undo : forall x : Real, Real.inv(c) * (c * x) = x := by
+    intro x
+    rewrite <- Real.mul_assoc
+    rewrite -> Real.mul_comm {x := Real.inv(c); y := c}
+    rewrite -> Real.mul_inv h
+    exact Real.one_mul
+  rewrite <- undo a
+  rewrite -> same
+  exact undo b
+
+theorem Real.le_mul_left (c a b : Real) : 0 <= c -> a <= b -> c * a <= c * b := by
+  intro hc
+  intro h
+  have gap := Real.add_le_add {z := -a} h
+  rewrite -> Real.add_neg at gap
+  have product := Real.mul_nonneg hc gap
+  have up := Real.add_le_add {z := c * a} product
+  rewrite -> Real.arith_zero_add at up
+  rewrite <- Real.arith_mul_add at up
+  rewrite -> Real.add_assoc at up
+  rewrite -> Real.add_comm {x := -a; y := a} at up
+  rewrite -> Real.add_neg at up
+  rewrite -> Real.add_zero at up
+  exact up
+
+theorem Real.arith_le_scale (k : Nat) (a b : Real) : a <= b -> Real.of(k) * a <= Real.of(k) * b := by
+  exact Real.le_mul_left Real.arith_num_nonneg
+
+theorem Real.arith_lt_scale (k : Nat) (a b : Real) : 0 < k -> a < b -> Real.of(k) * a < Real.of(k) * b := by
+  intro pos
+  intro h
+  unfold Real.lt at h
+  unfold Real.lt
+  split
+  exact Real.arith_le_scale h.left
+  intro same
+  apply h.right
+  have nonzero : not (Real.of(k) = 0) := by
+    rewrite -> Real.arith_num_eq {a := k; b := 0}
+    arith
+  exact Real.mul_left_cancel nonzero same
+
+theorem Real.arith_lt_comb (a b c d : Real) : a < b -> c < d -> a + c < b + d := by
+  intro h
+  intro k
+  exact Real.arith_lt_le_comb h (Real.lt_le k)
+
+-- From here `arith` can do sums and products of real numbers. The rest
+-- teaches it subtraction and division.
+theorem Real.arith_diff_add (a qa pa b qb pb : Real)
+  : a + qa = pa -> b + qb = pb -> (a + b) + (qa + qb) = pa + pb := by
+  intro h
+  intro k
+  rewrite <- h
+  rewrite <- k
+  exact Real.arith_add_swap
+
+theorem Real.arith_diff_mul (a qa pa b qb pb : Real)
+  : a + qa = pa -> b + qb = pb -> a * b + (pa * qb + qa * pb) = pa * pb + qa * qb := by
+  intro h
+  intro k
+  rewrite all <- h
+  rewrite all <- k
+  arith
+
+theorem Real.arith_diff_neg (a q p : Real) : a + q = p -> -a + p = q := by
+  intro h
+  rewrite <- h
+  rewrite <- Real.add_assoc
+  rewrite -> Real.add_comm {x := -a; y := a}
+  rewrite -> Real.add_neg
+  exact Real.arith_zero_add
+
+theorem Real.arith_diff_sub (a qa pa b qb pb : Real)
+  : a + qa = pa -> b + qb = pb -> (a - b) + (qa + pb) = pa + qb := by
+  intro h
+  intro k
+  unfold Real.sub
+  exact Real.arith_diff_add h (Real.arith_diff_neg k)
+
+theorem Real.arith_diff_cancel (e q p c : Real) : e + (q + c) = p + c -> e + q = p := by
+  rewrite <- Real.add_assoc
+  rewrite -> Real.arith_eq_cancel
+  intro h
+  exact h
+
+theorem Real.arith_diff_le (a qa pa b qb pb : Real)
+  : a + qa = pa -> b + qb = pb -> (a <= b <-> pa + qb <= pb + qa) := by
+  arith
+
+theorem Real.arith_diff_eq (a qa pa b qb pb : Real)
+  : a + qa = pa -> b + qb = pb -> (a = b <-> pa + qb = pb + qa) := by
+  arith
+
+theorem Real.arith_diff_lt (a qa pa b qb pb : Real)
+  : a + qa = pa -> b + qb = pb -> (a < b <-> pa + qb < pb + qa) := by
+  arith
+
+
+-- `x / y` is the number that gives `x` back when multiplied by `y`.
+theorem Real.div_spec (x y : Real) : not (y = 0) -> y * (x / y) = x := by
+  intro h
+  unfold Real.div
+  rewrite -> Real.arith_mul_left_comm
+  rewrite -> Real.mul_inv h
+  arith
+
+theorem Real.arith_fact_Real.div (x y : Real) : y = 0 \/ y * (x / y) = x := by
+  cases Real.arith_eq_cases {a := y; b := 0} with
+  | left h =>
+      left
+      exact h
+  | right h =>
+      right
+      apply Real.div_spec
+      arith
+
+theorem Real.div_unique (x y z : Real) : not (y = 0) -> y * z = x -> x / y = z := by
+  intro h
+  intro k
+  apply Real.mul_left_cancel h
+  rewrite -> k
+  exact Real.div_spec h
+
+theorem Real.mul_eq_zero (a b : Real) : a * b = 0 -> a = 0 \/ b = 0 := by
+  intro h
+  cases Real.arith_eq_cases {a := a; b := 0} with
+  | left zero_a =>
+      left
+      exact zero_a
+  | right other =>
+      right
+      apply Real.mul_left_cancel {c := a}
+      arith
+      arith
+
+theorem Real.mul_pos (a b : Real) : 0 < a -> 0 < b -> 0 < a * b := by
+  intro ha
+  intro hb
+  have product := Real.mul_nonneg (Real.lt_le ha) (Real.lt_le hb)
+  cases Real.arith_eq_cases {a := a * b; b := 0} with
+  | left zero =>
+      exfalso
+      cases Real.mul_eq_zero zero with
+      | left h =>
+          arith
+      | right h =>
+          arith
+  | right other =>
+      arith
+
+theorem Real.mul_lt_mul_left (c a b : Real) : 0 < c -> a < b -> c * a < c * b := by
+  intro hc
+  intro h
+  have gap : 0 < b - a := by
+    arith
+  have product := Real.mul_pos hc gap
+  arith
+
+-- From a product back to its factors.
+theorem Real.le_of_mul_le (c a b : Real) : 0 < c -> c * a <= c * b -> a <= b := by
+  intro hc
+  intro h
+  cases Real.le_or_lt {x := a; y := b} with
+  | left yes =>
+      exact yes
+  | right no =>
+      exfalso
+      have product := Real.mul_lt_mul_left hc no
+      arith
+
+theorem Real.square_nonneg (x : Real) : 0 <= x * x := by
+  cases Real.le_or_lt {x := 0; y := x} with
+  | left h =>
+      exact Real.mul_nonneg h h
+  | right h =>
+      have flipped : 0 <= -x := by
+        arith
+      have product := Real.mul_nonneg flipped flipped
+      arith
+
+theorem Real.div_pos (x y : Real) : 0 < x -> 0 < y -> 0 < x / y := by
+  intro hx
+  intro hy
+  have nonzero : not (y = 0) := by
+    arith
+  have spec := Real.div_spec {x := x} nonzero
+  cases Real.arith_total_lt {a := 0; b := x / y} with
+  | left yes =>
+      exact yes
+  | right no =>
+      exfalso
+      have product := Real.le_mul_left (Real.lt_le hy) no
+      arith
+
+-- Square roots, from completeness: the least upper bound of the numbers
+-- whose square is at most `a`.
+theorem Real.sqrt_too_small (a s : Real)
+  : 0 <= s -> s * s < a -> exists h : Real, 0 < h /\ (s + h) * (s + h) <= a := by
+  intro hs
+  intro small
+  have d_pos : 0 < a - s * s := by
+    arith
+  have c_pos : 0 < 2 * s + 1 + (a - s * s) := by
+    arith
+  have h_pos := Real.div_pos d_pos c_pos
+  have c_nonzero : not (2 * s + 1 + (a - s * s) = 0) := by
+    arith
+  have spec := Real.div_spec {x := a - s * s} c_nonzero
+  have named : exists h : Real, h = (a - s * s) / (2 * s + 1 + (a - s * s)) := by
+    exists (a - s * s) / (2 * s + 1 + (a - s * s))
+    refl
+  obtain h hh := named
+  rewrite <- hh at spec
+  rewrite <- hh at h_pos
+  have h_small : h <= 1 := by
+    apply Real.le_of_mul_le c_pos
+    arith
+  have square := Real.le_mul_left (Real.lt_le h_pos) h_small
+  have extra := Real.mul_nonneg (Real.lt_le d_pos) (Real.lt_le h_pos)
+  exists h
+  split
+  exact h_pos
+  arith
+
+theorem Real.sqrt_too_big (a s : Real)
+  : 0 <= a -> 0 <= s -> a < s * s -> exists h : Real, 0 < h /\ (0 <= s - h /\ a < (s - h) * (s - h)) := by
+  intro ha
+  intro hs
+  intro big
+  have s_pos : 0 < s := by
+    cases Real.arith_eq_cases {a := s; b := 0} with
+    | left zero =>
+        exfalso
+        rewrite all -> zero at big
+        arith
+    | right other =>
+        arith
+  have d_pos : 0 < s * s - a := by
+    arith
+  have c_pos : 0 < 2 * s := by
+    arith
+  have h_pos := Real.div_pos d_pos c_pos
+  have c_nonzero : not (2 * s = 0) := by
+    arith
+  have spec := Real.div_spec {x := s * s - a} c_nonzero
+  have named : exists h : Real, h = (s * s - a) / (2 * s) := by
+    exists (s * s - a) / (2 * s)
+    refl
+  obtain h hh := named
+  rewrite <- hh at spec
+  rewrite <- hh at h_pos
+  have half : 2 * h <= s := by
+    apply Real.le_of_mul_le s_pos
+    arith
+  have square := Real.mul_pos h_pos h_pos
+  exists h
+  split
+  exact h_pos
+  split
+  arith
+  arith
+
+theorem Real.sqrt_exists (a : Real) : 0 <= a -> exists s : Real, 0 <= s /\ s * s = a := by
+  intro ha
+  have zero_in : 0 in { x : Real | 0 <= x /\ x * x <= a } := by
+    simp
+    arith
+  have bounded : UpperBound({ x : Real | 0 <= x /\ x * x <= a }, a + 1) := by
+    intro x
+    intro hx
+    simp at hx
+    cases Real.le_or_lt {x := x; y := a + 1} with
+    | left yes =>
+        exact yes
+    | right no =>
+        exfalso
+        have one : 1 <= x := by
+          arith
+        have product := Real.le_mul_left hx.left one
+        arith
+  obtain s hs := Real.complete zero_in bounded
+  have nonneg := hs.left 0 zero_in
+  exists s
+  split
+  exact nonneg
+  cases Real.arith_eq_cases {a := s * s; b := a} with
+  | left yes =>
+      exact yes
+  | right other =>
+      exfalso
+      cases other with
+      | left small =>
+          obtain h hh := Real.sqrt_too_small nonneg small
+          have more : s + h in { x : Real | 0 <= x /\ x * x <= a } := by
+            simp
+            split
+            arith
+            exact hh.right
+          have low := hs.left (s + h) more
+          arith
+      | right big =>
+          obtain h hh := Real.sqrt_too_big ha nonneg big
+          have lower : UpperBound({ x : Real | 0 <= x /\ x * x <= a }, s - h) := by
+            intro x
+            intro hx
+            simp at hx
+            cases Real.le_or_lt {x := x; y := s - h} with
+            | left yes =>
+                exact yes
+            | right no =>
+                exfalso
+                have one := Real.le_mul_left hh.right.left (Real.lt_le no)
+                have two := Real.le_mul_left hx.left (Real.lt_le no)
+                arith
+          have low := hs.right (s - h) lower
+          arith
+
+-- The integers inside the reals.
+defrec Real.ofInt (x : Int) : Real
+| Int.of n => Real.of(n)
+| Int.negSucc n => -Real.of(n + 1)
+
+theorem Real.ofInt_parts (x : Int)
+  : Real.ofInt(x) + Real.of(Int.below(x)) = Real.of(Int.above(x)) := by
+  cases x with
+  | Int.of n =>
+      simp
+      arith
+  | Int.negSucc n =>
+      simp
+      arith
+
+theorem Real.of_eq (a b : Nat) : a = b -> Real.of(a) = Real.of(b) := by
+  intro h
+  rewrite -> h
+  refl
+
+theorem Real.ofInt_add (x y : Int) : Real.ofInt(x + y) = Real.ofInt(x) + Real.ofInt(y) := by
+  have parts := Real.of_eq (Int.arith_value_add {x := x; y := y})
+  have hx := Real.ofInt_parts {x := x}
+  have hy := Real.ofInt_parts {x := y}
+  have hs := Real.ofInt_parts {x := x + y}
+  arith
+
+theorem Real.ofInt_neg (x : Int) : Real.ofInt(-x) = -Real.ofInt(x) := by
+  have parts := Real.of_eq (Int.arith_value_neg {x := x})
+  have hx := Real.ofInt_parts {x := x}
+  have hs := Real.ofInt_parts {x := -x}
+  arith
+
+theorem Real.ofInt_sub (x y : Int) : Real.ofInt(x - y) = Real.ofInt(x) - Real.ofInt(y) := by
+  unfold Int.sub
+  rewrite -> Real.ofInt_add
+  rewrite -> Real.ofInt_neg
+  arith
+
+theorem Real.ofInt_mul (x y : Int) : Real.ofInt(x * y) = Real.ofInt(x) * Real.ofInt(y) := by
+  have parts := Real.of_eq (Int.arith_value_mul {x := x; y := y})
+  have hs := Real.ofInt_parts {x := x * y}
+  have hx := Real.ofInt_parts {x := x}
+  have hy := Real.ofInt_parts {x := y}
+  have ex : Real.ofInt(x) = Real.of(Int.above(x)) - Real.of(Int.below(x)) := by
+    arith
+  have ey : Real.ofInt(y) = Real.of(Int.above(y)) - Real.of(Int.below(y)) := by
+    arith
+  rewrite -> ex
+  rewrite -> ey
+  arith
+
+theorem Real.ofInt_le (x y : Int) : Real.ofInt(x) <= Real.ofInt(y) <-> x <= y := by
+  rewrite -> Int.arith_le_parts
+  rewrite <- Real.arith_num_le
+  have hx := Real.ofInt_parts {x := x}
+  have hy := Real.ofInt_parts {x := y}
+  arith
+
+theorem Real.ofInt_lt (x y : Int) : Real.ofInt(x) < Real.ofInt(y) <-> x < y := by
+  have there := Real.ofInt_le {x := y; y := x}
+  split
+  intro h
+  cases Int.arith_total_lt {a := x; b := y} with
+  | left yes =>
+      exact yes
+  | right no =>
+      exfalso
+      have back := there.right no
+      arith
+  intro h
+  cases Real.arith_total_lt {a := Real.ofInt(x); b := Real.ofInt(y)} with
+  | left yes =>
+      exact yes
+  | right no =>
+      exfalso
+      have back := there.left no
+      arith
+
+theorem Real.ofInt_eq (x y : Int) : Real.ofInt(x) = Real.ofInt(y) <-> x = y := by
+  split
+  intro h
+  have one := Real.ofInt_le {x := x; y := y}
+  have two := Real.ofInt_le {x := y; y := x}
+  have low := one.left (Real.arith_le_of_eq h)
+  have high := two.left (Real.arith_ge_of_eq h)
+  arith
+  intro h
+  rewrite -> h
+  refl
+
+-- `arith` moves `Real.ofInt` inward with these.
+theorem Real.arith_push_Int.add (x y : Int) : Real.ofInt(x + y) = Real.ofInt(x) + Real.ofInt(y) := by
+  exact Real.ofInt_add
+
+theorem Real.arith_push_Int.sub (x y : Int) : Real.ofInt(x - y) = Real.ofInt(x) - Real.ofInt(y) := by
+  exact Real.ofInt_sub
+
+theorem Real.arith_push_Int.mul (x y : Int) : Real.ofInt(x * y) = Real.ofInt(x) * Real.ofInt(y) := by
+  exact Real.ofInt_mul
+
+theorem Real.arith_push_Int.neg (x : Int) : Real.ofInt(-x) = -Real.ofInt(x) := by
+  exact Real.ofInt_neg
+
+-- Rational numbers are the quotients of integers.
+def Rational (x : Real) : Prop
+  := exists m n : Int, not (n = 0) /\ x = Real.ofInt(m) / Real.ofInt(n)
+
+def Irrational (x : Real) : Prop := not Rational(x)
+
+theorem Real.ofInt_nonzero (n : Int) : not (n = 0) -> not (Real.ofInt(n) = 0) := by
+  intro h
+  intro zero
+  apply h
+  have same := Real.ofInt_eq {x := n; y := 0}
+  apply same.left
+  rewrite -> zero
+  refl
+
+-- `x` is rational when some nonzero integer multiple of it is an integer.
+theorem rational_iff (x : Real)
+  : Rational(x) <-> (exists m n : Int, not (n = 0) /\ Real.ofInt(n) * x = Real.ofInt(m)) := by
+  split
+  intro h
+  obtain m n hmn := h
+  exists m
+  exists n
+  split
+  exact hmn.left
+  rewrite -> hmn.right
+  exact Real.div_spec (Real.ofInt_nonzero hmn.left)
+  intro h
+  obtain m n hmn := h
+  exists m
+  exists n
+  split
+  exact hmn.left
+  have same := Real.div_unique (Real.ofInt_nonzero hmn.left) hmn.right
+  rewrite -> same
+  refl
+
+theorem rational_int (n : Int) : Rational(Real.ofInt(n)) := by
+  rewrite -> rational_iff
+  exists n
+  exists 1
+  split
+  arith
+  simp
+  arith
+
+theorem rational_nat (n : Nat) : Rational(Real.of(n)) := by
+  exact rational_int {n := Int.of(n)}
+
+theorem rational_neg (x : Real) : Rational(x) -> Rational(-x) := by
+  rewrite -> rational_iff
+  rewrite -> rational_iff
+  intro h
+  obtain m n hmn := h
+  exists -m
+  exists n
+  split
+  exact hmn.left
+  arith
+
+theorem rational_add (x y : Real) : Rational(x) -> Rational(y) -> Rational(x + y) := by
+  rewrite -> rational_iff
+  rewrite -> rational_iff
+  rewrite -> rational_iff
+  intro h
+  intro k
+  obtain m n hmn := h
+  obtain p q hpq := k
+  exists m * q + p * n
+  exists n * q
+  split
+  intro zero
+  cases Int.mul_eq_zero zero with
+  | left z =>
+      exact hmn.left z
+  | right z =>
+      exact hpq.left z
+  have scaled_x : Real.ofInt(q) * (Real.ofInt(n) * x) = Real.ofInt(q) * Real.ofInt(m) := by
+    rewrite -> hmn.right
+    refl
+  have scaled_y : Real.ofInt(n) * (Real.ofInt(q) * y) = Real.ofInt(n) * Real.ofInt(p) := by
+    rewrite -> hpq.right
+    refl
+  arith
+
+theorem rational_sub (x y : Real) : Rational(x) -> Rational(y) -> Rational(x - y) := by
+  intro h
+  intro k
+  have sum := rational_add h (rational_neg k)
+  have same : x - y = x + -y := by
+    arith
+  rewrite -> same
+  exact sum
+
+theorem rational_mul (x y : Real) : Rational(x) -> Rational(y) -> Rational(x * y) := by
+  rewrite -> rational_iff
+  rewrite -> rational_iff
+  rewrite -> rational_iff
+  intro h
+  intro k
+  obtain m n hmn := h
+  obtain p q hpq := k
+  exists m * p
+  exists n * q
+  split
+  intro zero
+  cases Int.mul_eq_zero zero with
+  | left z =>
+      exact hmn.left z
+  | right z =>
+      exact hpq.left z
+  rewrite -> Real.ofInt_mul
+  rewrite -> Real.ofInt_mul
+  rewrite <- hmn.right
+  rewrite <- hpq.right
+  arith
+
+-- The square root of 2. If `p * p = 2 * (q * q)` then `p` and `q` are both
+-- even, and halving them gives a smaller solution, so `q` is 0.
+theorem no_root_two (n : Nat)
+  : forall p q : Int, 0 <= q -> q <= Int.of(n) -> p * p = 2 * (q * q) -> q = 0 := by
+  induction n with
+  | zero =>
+      intro p
+      intro q
+      intro low
+      intro high
+      intro h
+      arith
+  | succ k ih =>
+      intro p
+      intro q
+      intro low
+      intro high
+      intro h
+      have even_p : Even(p) := by
+        apply even_of_even_square
+        exists q * q
+        exact h
+      obtain j hj := even_p
+      have h2 : q * q = 2 * (j * j) := by
+        rewrite all -> hj at h
+        arith
+      have even_q : Even(q) := by
+        apply even_of_even_square
+        exists j * j
+        exact h2
+      obtain i hi := even_q
+      have h3 : j * j = 2 * (i * i) := by
+        rewrite all -> hi at h2
+        arith
+      have zero : i = 0 := by
+        apply ih j i
+        arith
+        arith
+        exact h3
+      arith
+
+theorem square_two_irrational (x : Real) : x * x = 2 -> Irrational(x) := by
+  intro h
+  intro r
+  rewrite -> rational_iff at r
+  obtain m n hmn := r
+  have squares : Real.ofInt(m * m) = Real.ofInt(2 * (n * n)) := by
+    rewrite -> Real.ofInt_mul
+    rewrite -> Real.ofInt_mul
+    rewrite -> Real.ofInt_mul
+    rewrite all <- hmn.right
+    have scaled : Real.ofInt(n) * Real.ofInt(n) * (x * x) = Real.ofInt(n) * Real.ofInt(n) * 2 := by
+      rewrite -> h
+      refl
+    simp
+    arith
+  rewrite -> Real.ofInt_eq at squares
+  apply hmn.left
+  cases Int.arith_total {a := 0; b := n} with
+  | left pos =>
+      obtain k hk := Int.nat_of_nonneg pos
+      apply no_root_two {n := k} m n pos
+      arith
+      exact squares
+  | right neg =>
+      have pos : 0 <= -n := by
+        arith
+      obtain k hk := Int.nat_of_nonneg pos
+      have zero : -n = 0 := by
+        apply no_root_two {n := k} m (-n) pos
+        arith
+        arith
+      arith
+
+theorem irrational_exists : exists x : Real, 0 <= x /\ (x * x = 2 /\ Irrational(x)) := by
+  have two : 0 <= (2 : Real) := by
+    arith
+  obtain x hx := Real.sqrt_exists two
+  exists x
+  split
+  exact hx.left
+  split
+  exact hx.right
+  exact square_two_irrational hx.right
+
+-- Rounding. Some natural number is above any given real number: if not,
+-- the natural numbers would have a least upper bound `s`, but `s - 1` is
+-- already too small, and adding one to a number above it passes `s`.
+mode classical
+
+theorem Real.archimedes (x : Real) : exists n : Nat, x < Real.of(n) := by
+  by_contra none
+  have all : forall n : Nat, Real.of(n) <= x := by
+    intro n
+    cases Real.le_or_lt {x := Real.of(n); y := x} with
+    | left yes =>
+        exact yes
+    | right no =>
+        exfalso
+        apply none
+        exists n
+        exact no
+  have bounded : UpperBound({ r : Real | exists n : Nat, r = Real.of(n) }, x) := by
+    intro r
+    intro hr
+    obtain n hn := hr
+    rewrite -> hn
+    exact all n
+  have zero_in : Real.of(0) in { r : Real | exists n : Nat, r = Real.of(n) } := by
+    exists 0
+    refl
+  obtain s hs := Real.complete zero_in bounded
+  have lower : UpperBound({ r : Real | exists n : Nat, r = Real.of(n) }, s - 1) := by
+    intro r
+    intro hr
+    obtain n hn := hr
+    have next : Real.of(n + 1) in { r : Real | exists n : Nat, r = Real.of(n) } := by
+      exists n + 1
+      refl
+    have below := hs.left Real.of(n + 1) next
+    arith
+  have low := hs.right (s - 1) lower
+  arith
+
+theorem Real.floor_exists_nat (n : Nat)
+  : forall x : Real, 0 <= x -> x < Real.of(n) -> exists m : Nat, Real.of(m) <= x /\ x < Real.of(m) + 1 := by
+  induction n with
+  | zero =>
+      intro x
+      intro low
+      intro high
+      exfalso
+      arith
+  | succ k ih =>
+      intro x
+      intro low
+      intro high
+      cases Real.arith_total_lt {a := x; b := Real.of(k)} with
+      | left below =>
+          exact ih x low below
+      | right above =>
+          exists k
+          arith
+
+theorem Real.floor_exists (x : Real)
+  : exists n : Int, Real.ofInt(n) <= x /\ x < Real.ofInt(n) + 1 := by
+  cases Real.le_or_lt {x := 0; y := x} with
+  | left pos =>
+      obtain k hk := Real.archimedes {x := x}
+      obtain m hm := Real.floor_exists_nat {n := k} x pos hk
+      exists Int.of(m)
+      exact hm
+  | right neg =>
+      have flipped : 0 <= -x := by
+        arith
+      obtain k hk := Real.archimedes {x := -x}
+      obtain m hm := Real.floor_exists_nat {n := k} (-x) flipped hk
+      cases Real.arith_eq_cases {a := Real.of(m); b := -x} with
+      | left whole =>
+          exists -Int.of(m)
+          arith
+      | right other =>
+          exists -Int.of(m + 1)
+          arith
+
+mode constructive
+
+-- So `floor` can be named: the axiom says no more than `floor_exists`.
+func floor : Real -> Int
+
+axiom Real.floor_spec (x : Real)
+  : Real.ofInt(floor(x)) <= x /\ x < Real.ofInt(floor(x)) + 1
+
+def ceiling (x : Real) : Int := -floor(-x)
+
+theorem ceiling_spec (x : Real)
+  : x <= Real.ofInt(ceiling(x)) /\ Real.ofInt(ceiling(x)) < x + 1 := by
+  have spec := Real.floor_spec {x := -x}
+  unfold ceiling
+  arith
+
+-- To work one out, name the integer and check the two inequalities.
+theorem floor_unique (x : Real) (n : Int)
+  : Real.ofInt(n) <= x -> x < Real.ofInt(n) + 1 -> floor(x) = n := by
+  intro h
+  intro k
+  have spec := Real.floor_spec {x := x}
+  have one : floor(x) < n + 1 := by
+    rewrite <- Real.ofInt_lt
+    arith
+  have two : n < floor(x) + 1 := by
+    rewrite <- Real.ofInt_lt
+    arith
+  arith
+
+theorem ceiling_unique (x : Real) (n : Int)
+  : x <= Real.ofInt(n) -> Real.ofInt(n) < x + 1 -> ceiling(x) = n := by
+  intro h
+  intro k
+  have same : floor(-x) = -n := by
+    apply floor_unique
+    arith
+    arith
+  unfold ceiling
+  rewrite -> same
+  arith
+
+theorem floor_int (n : Int) : floor(Real.ofInt(n)) = n := by
+  apply floor_unique
+  arith
+  arith
+
+theorem ceiling_int (n : Int) : ceiling(Real.ofInt(n)) = n := by
+  apply ceiling_unique
+  arith
+  arith

@@ -367,7 +367,124 @@ Functions here are real functions `f : A -> B` with `MapsTo(f, S, T)`,
 `examples/counting.ctea` counts two small types and applies pigeonhole
 to them.
 
+`std/count.ctea` goes further. `sumList(f, l)` adds `f(x)` over a list
+(`sum_add`, `sum_const`, `sum_scale`, `sum_le`, `sum_append`), and:
+
+| Theorem | Says |
+|---|---|
+| `card_prod` | `S` has `n` elements and `T` has `m`, so `prod(S, T)` has `n * m` |
+| `card_fibers` | a set is counted by sorting it: add up how many elements `f` sends to each value |
+| `card_insert`, `card_remove` | one element more, one element less |
+| `card_diff`, `card_union` | sizes of a difference, and of a union that may overlap (classical) |
+| `card_subset_exists` | a subset of a finite set has a size (classical) |
+
+To count a concrete set, list it: `card_by_list {l := [...]}` leaves one
+goal, which `decide` checks when the elements come from types with
+finitely many values.
+
+`std/choose.ctea` counts sequences and selections. It defines `a ^ n`,
+`fact(n)`, `perm(n, k)`, `choose(n, k)` (by Pascal's formula) and the sum
+`sumUpTo(f, n)` of `f(0)` to `f(n)`.
+
+| Theorem | Says |
+|---|---|
+| `product_rule` | `n` first choices, then `m` second choices after each, make `n * m` pairs; what the second choices are may depend on the first |
+| `card_sequences` | `Sequences(S, k)`, the lists of length `k` over `n` things, number `n ^ k` |
+| `card_arrangements` | `Arrangements(S, k)`, those without repeats, number `perm(n, k)` |
+| `card_selections` | `Selections(S, k)`, the subsets of size `k`, number `choose(n, k)` (classical) |
+| `card_selections_two` | choosing `i` from one group and `j` from another (classical) |
+| `card_subsets` | a set of `n` things has `2 ^ n` subsets (classical) |
+| `card_distributions` | `Distributions(s + 1, n)`, the ways to share `n` like things among `s + 1` kinds, number `choose(n + s, s)` |
+| `pascal`, `choose_symm`, `choose_fact`, `perm_choose` | the usual formulas, written without division |
+| `binomial`, `row_sum` | the binomial theorem, and the sum of a row of Pascal's triangle |
+
+`std/probability.ctea` is for outcomes that are equally likely.
+`HasProb(S, F, a, b)` says the event `F` in the sample space `S` has
+probability `a/b`; there are no fractions, so it multiplies across.
+`prob_count` gives a probability from two sizes, `prob_same` reduces the
+fraction, and `prob_complement`, `prob_union` and `prob_union_disjoint`
+combine events. `examples/combinatorics.ctea` uses all of this.
+
+### Integers
+
+`std/integers.ctea` has the type `Int`, and `std/divisibility.ctea` adds
+divisibility, remainders and primes. With either one imported, `+`, `-`,
+`*`, `^`, `<=`, `<`, numerals and `-x` work on integers as well as on
+natural numbers. The other numbers nearby say which is meant, so in
+`x + 1 = -3` everything is an integer when `x` is. Where nothing says,
+as in `0 < 1`, it is a `Nat`; write `0 < (1 : Int)` for the other.
+`Int.of(n)` is the natural number `n` as an integer.
+
+`arith` and `auto` work on integers too, and there a difference is a real
+difference: `x - y + y = x`. Products of unknowns need a lemma, such as
+`Int.mul_pos`, `Int.mul_nonneg`, `Int.mul_le_mul` or `Int.mul_eq_zero`.
+
+`Divides(d, n)`, `Even(n)` and `Odd(n)` are `exists` statements, opened
+with `obtain` and proved by naming a witness. `div(n, d)` and `mod(n, d)`
+are the quotient and remainder for `0 < d`, with `0 <= mod(n, d) < d` even
+when `n` is negative, and `arith` knows that. `divides_iff_mod` goes
+between the two views. `Cong(d, x, y)` says that `d` divides `x - y`. `Remainders(d)` is the set of possible remainders,
+and `card_remainders` counts them.
+
+`Prime(p)` says that `1 < p` and the only positive divisors are `1` and
+`p`. `prime_divisor` gives every integer above 1 a prime divisor.
+`examples/integers.ctea` ends with Euclid's proof that there is always a
+larger prime.
+
+### Real numbers
+
+`std/reals.ctea` has the type `Real`, with the same symbols and also `/`.
+There is no construction of the reals behind it. The file assumes the
+properties a textbook lists (an ordered field where every nonempty set
+with an upper bound has a least one, and that `floor` rounds down) and
+proves everything else, so a theorem about real numbers is reported as
+`accepted theorem t (constructive; axioms: the real numbers)`.
+
+`arith` works on real numbers, including division by a number that is
+known not to be zero: `x / 2 + x / 2 = x`. For a quotient of unknowns,
+`Real.div_spec` says that `y * (x / y) = x` when `y` is not 0.
+`decide` cannot compute with real numbers; use `arith` for `1 / 2 < 1`.
+
+| Name | Meaning |
+| --- | --- |
+| `Real.ofInt(n)`, `Real.of(n)` | an integer or a natural number as a real number |
+| `floor(x)`, `ceiling(x)` | integers; prove what they are with `floor_unique` and `ceiling_unique` |
+| `Rational(x)`, `Irrational(x)` | whether `x` is a quotient of integers |
+| `Real.sqrt_exists` | a nonnegative number has a square root |
+| `irrational_exists` | there is a number whose square is 2, and it is irrational |
+| `Real.mul_pos`, `Real.le_mul_left`, `Real.square_nonneg` | the order and products |
+
+`examples/reals.ctea` has examples of each.
+
+### Languages and regular expressions
+
+In `std/language.ctea` a string over an alphabet `A` is a `List A`, so
+`[a, b, b]` is abb and `[]` is the empty string, and a language is a
+`Set (List A)`.
+
+| Name | Meaning |
+| --- | --- |
+| `Strings(n)` | the strings of length `n` |
+| `Concat(L, M)`, `Power(L, n)`, `Star(L)` | concatenation, `n` pieces, any number of pieces |
+| `Regex A` | `nothing`, `lambda`, `char(a)`, `seq(r, s)`, `alt(r, s)`, `star(r)` |
+| `plus(r)`, `optional(r)`, `times(r, n)` | `r+`, `r?`, `r{n}` |
+| `oneOf([a, b])`, `text([a, b])` | a character class, a fixed string |
+| `anyOf([r, s, t])`, `inOrder([r, s, t])` | several alternatives, several parts in a row |
+| `Language(r)`, `Matches(r, w)` | the language of `r`, and `w in Language(r)` |
+
+`decide` settles `w in Language(r)` either way for a particular string
+and expression. To prove something about every string of one length, use
+`rewrite -> every_string` (or `every_string_up_to`) and then `decide`;
+`every_listed` does the same for the strings on a list. The laws of
+concatenation and star are there as equations between languages
+(`concat_assoc`, `concat_union_left`, `star_unfold`, `star_star`).
+`examples/languages.ctea` shows all of this.
+
 ### Graphs
+
+There are two versions. `graph` is the light one, where a graph is only
+a relation between vertices. `multigraph` gives edges names; see
+[Graphs whose edges have names](#graphs-whose-edges-have-names).
 
 `graph` is not part of the prelude; add `import std/graph.ctea` (it
 needs `logic hol`). A graph on a type `V` of vertices is a relation
@@ -400,8 +517,78 @@ constructive.
 six-vertex graph as a `data` type and a `def`, and uses `decide` for
 every question about it that is a finite check: that it is undirected,
 that a given list is a walk, that a set is closed, that a colouring is
-proper. There is no degree, cycle, or tree yet; those need counting
-over the edges.
+proper.
+
+### Graphs whose edges have names
+
+`std/multigraph.ctea`, `std/degree.ctea` and `std/isomorphism.ctea` build
+on each other (importing the last brings in all three). A graph is
+`graph(V, E, f)`: a set of vertices, a set of edges, and a function that
+gives each edge its two ends. Two edges may join the same vertices, and
+an edge may be a loop.
+
+| Name | Says |
+|---|---|
+| `verts(G)`, `edges(G)`, `ends(G, e)` | the parts of a graph |
+| `IsGraph(G)` | the ends of every edge are vertices |
+| `Joins(G, e, x, y)` | the edge `e` joins `x` and `y`, in either order |
+| `Walk(G, x, p, y)` | `p` is a walk from `x` to `y`, written as its steps: `[(e, v), (d, w)]` takes `e` to `v`, then `d` to `w` |
+| `Trail`, `Path` | a walk that repeats no edge; no vertex either |
+| `Circuit(G, x, p)`, `SimpleCircuit` | a trail with an edge in it that comes back to `x` |
+| `Reachable`, `Connected`, `CircuitFree`, `Tree` | as in the course |
+| `Subgraph(H, G)`, `SpanningTree(T, G)`, `removeEdge(G, e)` | parts of a graph |
+| `HasDegree(G, v, k)` | `k` ends of edges sit at `v`, so a loop counts twice |
+| `Simple(G)`, `Complete(G)` | no loops or parallel edges; and every two vertices are joined |
+| `IsIsomorphism(G, H, g, h)`, `Isomorphic(G, H)` | `g` and `h` rename the vertices and edges of `G` to those of `H` |
+
+The main theorems:
+
+| Theorem | Says |
+|---|---|
+| `walk_to_path` | a walk can be cut down to a path |
+| `remove_circuit_edge` | removing an edge of a circuit leaves a connected graph connected |
+| `connected_vertices_le` | a connected graph with `n` edges has at most `n + 1` vertices |
+| `tree_vertices`, `connected_is_tree` | a tree with `m` vertices has `m - 1` edges, and a connected graph with so few is a tree |
+| `spanning_tree_exists` | every finite connected graph has a spanning tree |
+| `handshake`, `total_degree_even` | the degrees add up to twice the number of edges |
+| `degree_by_list` | a degree from the list of ends at a vertex, for `decide` to check |
+| `degree_counts_edges` | a degree is the number of edges at the vertex plus the number of loops |
+| `tree_has_leaf` | a tree with at least two vertices has one of degree 1 |
+| `complete_edges` | twice the edges of a complete graph on `n` vertices is `n * (n - 1)` |
+| `iso_vertex_count`, `iso_edge_count`, `iso_degree`, `iso_connected`, `iso_circuit` | what isomorphic graphs share |
+
+`examples/multigraphs.ctea` has a small graph with parallel edges and a
+loop.
+
+### `arith`
+
+`arith` proves equations and inequalities between natural numbers that
+follow from the ones in the context by adding, subtracting, scaling and
+multiplying out. It takes `=`, `<=`, `<`, their negations, and `/\` and
+`\/` between them, and it knows that a difference stops at zero.
+`arith [h1, thm x]` gives it more facts to use. A product of two unknowns
+is one more unknown to it, so it proves
+`(a + b) * (a + b) = a * a + 2 * a * b + b * b` but needs help with
+`a <= a * a`.
+
+### `auto`
+
+`auto` takes the steps a reader would call routine. It takes hypotheses
+apart, substitutes equals for equals, uses each `forall` and `->` on the
+facts at hand, splits cases, looks inside definitions, and calls `arith`
+for goals about numbers. It never guesses an induction, its search is
+bounded, and its proofs are constructive. `auto [lemma, ...]` adds
+lemmas.
+
+A course section that lists its tactics gets neither `arith` nor `auto`
+until it adds them to `allow_tactics`. Where a section does arithmetic by
+hand, `arith` is refused and `auto` does no arithmetic.
+
+### Lists and long facts
+
+`[a, b, c]` is the list with those members, and `[]` is the empty one.
+`obtain x y hxy := h` takes as many names as the fact has parts, so one
+line opens `exists x y, P /\ Q`.
 
 ### `decide`
 
@@ -427,6 +614,13 @@ error: hw.ctea:4: theorem `t` failed: `decide` evaluated the goal, and it is fal
   note: this part is false: `blue = red \/ blue = green`
   note: it fails when c = blue
 ```
+
+A definition with a quantifier over all of `Nat` or `Int` cannot be run
+as it stands. A library can say how to compute it with a theorem named
+`decide_` and then the name of the definition. `decide_Prime` proves that
+`Prime(p)` is the same as finding no divisor by trial, and because of it
+`decide` proves `Prime(97)` and `not Divides(17, 222)`. For a set `S`, a
+theorem named `decide_in_S` says how to compute `x in S`.
 
 When it cannot evaluate the goal it says why: a quantifier over a type
 with no fixed list of values (`Nat`, `List A`), or a variable whose

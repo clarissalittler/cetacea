@@ -77,8 +77,17 @@ await run("20000 nested parens refused", "theorem d : " + "(".repeat(20000) + "T
 await run("50 nested parens fine", "theorem d : " + "(".repeat(45) + "True" + ")".repeat(45) + " := by\n  trivial\n", {}, (r) => r.ok === true || firstErr(r));
 await run("chain of 240 implications", "theorem d (P : Prop) : " + "P -> ".repeat(240) + "P := by\n  sorry\n", {}, (r) => firstErr(r) === "" || firstErr(r));
 await run("numeral 500", "logic fol_nat\ntheorem t : 500 = 500 := by\n  refl\n", {}, (r) => r.ok === true || firstErr(r));
-await run("numeral 501 refused", "logic fol_nat\ntheorem t : 501 = 501 := by\n  refl\n", {}, (r) => firstErr(r).includes("too large to check") || firstErr(r));
+await run("numerals past 500 compute", "logic fol_nat\ntheorem t : 1000000 * 1000000 = 1000000000000 := by\n  refl\n", {}, (r) => r.ok === true || firstErr(r));
+const total = "logic hol\ndefrec total (n : Nat) : Nat\n| zero => 0\n| succ k => total(k) + succ(k)\n";
+await run("recursion 300 deep evaluates", total + "theorem t : total(300) = 45150 := by\n  decide\n", {}, (r) => r.ok === true || firstErr(r));
+await run("recursion 100000 deep is refused", total + "theorem t : total(100000) = 5000050000 := by\n  decide\n", {}, (r) => r.ok === false && firstErr(r) !== "" || "no error");
+await run("arith adds up hypotheses", "logic fol_nat\ntheorem t (x y : Nat) (h : 3 * x + 5 * y = 7) (k : 1 <= y) (m : 0 < x) : False := by\n  arith\n", {}, (r) => r.ok === true || firstErr(r));
 await run("20 * 20 = 400 by refl", "logic fol_nat\ntheorem t : 20 * 20 = 400 := by\n  refl\n", {}, (r) => r.ok === true || firstErr(r));
 await run("22 * 22 = 484 by simp", "logic fol_nat\ntheorem t : 22 * 22 = 484 := by\n  simp\n  refl\n", {}, (r) => r.ok === true || firstErr(r));
 await run("30 * 30 computed (over depth cap)", "logic fol_nat\ntheorem t : 30 * 30 = 30 * 30 := by\n  simp\n  refl\n", {}, (r) => typeof r.ok === "boolean" || "no result");
+await run("graphs with named edges", readFileSync(join(root, "examples/multigraphs.ctea"), "utf8"), {}, (r) => r.ok === true || firstErr(r));
+await run("integers and primes", readFileSync(join(root, "examples/integers.ctea"), "utf8"), {}, (r) => r.ok === true || firstErr(r));
+await run("languages", readFileSync(join(root, "examples/languages.ctea"), "utf8"), {}, (r) => r.ok === true || firstErr(r));
+await run("real numbers", readFileSync(join(root, "examples/reals.ctea"), "utf8"), {}, (r) => r.ok === true || firstErr(r));
+await run("counting and probability", readFileSync(join(root, "examples/combinatorics.ctea"), "utf8"), {}, (r) => r.ok === true || firstErr(r));
 process.exit(failures ? 1 : 0);

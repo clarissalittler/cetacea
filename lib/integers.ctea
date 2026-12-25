@@ -1,0 +1,512 @@
+mode constructive
+
+-- The integers. `Int.of(n)` is the natural number `n` as an integer, and
+-- `Int.negSucc(n)` is `-(n + 1)`, so every integer is written in exactly
+-- one way. Once this file is imported, `+`, `-`, `*`, `^`, `<=`, `<`,
+-- numerals and `-x` all work on integers, and so does `arith`.
+
+data Int
+| Int.of(Nat)
+| Int.negSucc(Nat)
+
+-- How far above zero, and how far below: one of the two is always 0.
+defrec Int.above (x : Int) : Nat
+| Int.of n => n
+| Int.negSucc n => 0
+
+defrec Int.below (x : Int) : Nat
+| Int.of n => 0
+| Int.negSucc n => succ(n)
+
+defrec Int.pack (m n : Nat) : Int on n
+| zero => Int.of(m)
+| succ k => Int.negSucc(k)
+
+-- The integer `a - b`, for natural numbers `a` and `b`.
+def Int.gap (a b : Nat) : Int := Int.pack(sub(a, b), sub(b, a))
+
+def Int.add (x y : Int) : Int
+  := Int.gap(add(Int.above(x), Int.above(y)), add(Int.below(x), Int.below(y)))
+
+def Int.neg (x : Int) : Int := Int.gap(Int.below(x), Int.above(x))
+
+def Int.sub (x y : Int) : Int := Int.add(x, Int.neg(y))
+
+def Int.mul (x y : Int) : Int
+  := Int.gap(add(mul(Int.above(x), Int.above(y)), mul(Int.below(x), Int.below(y))),
+             add(mul(Int.above(x), Int.below(y)), mul(Int.below(x), Int.above(y))))
+
+def Int.le (x y : Int) : Prop
+  := le(add(Int.above(x), Int.below(y)), add(Int.above(y), Int.below(x)))
+
+def Int.lt (x y : Int) : Prop := Int.le(Int.add(x, 1), y)
+
+defrec Int.pow (x : Int) (n : Nat) : Int on n
+| zero => 1
+| succ k => Int.mul(Int.pow(x, k), x)
+
+theorem Int.arith_one_side (x : Int) : Int.above(x) = 0 \/ Int.below(x) = 0 := by
+  cases x with
+  | Int.of n =>
+      right
+      refl
+  | Int.negSucc n =>
+      left
+      refl
+
+-- Two integers are equal when they are the same distance along.
+theorem Int.arith_same (x y : Int)
+  : add(Int.above(x), Int.below(y)) = add(Int.above(y), Int.below(x)) -> x = y := by
+  cases x with
+  | Int.of n =>
+      cases y with
+      | Int.of m =>
+          intro h
+          simp at h
+          rewrite -> h
+          refl
+      | Int.negSucc m =>
+          intro h
+          simp at h
+          exfalso
+          arith
+  | Int.negSucc n =>
+      cases y with
+      | Int.of m =>
+          intro h
+          simp at h
+          exfalso
+          arith
+      | Int.negSucc m =>
+          intro h
+          simp at h
+          have same : n = m := by
+            arith
+          rewrite -> same
+          refl
+
+theorem Int.arith_gap (a b : Nat)
+  : add(Int.above(Int.gap(a, b)), b) = add(a, Int.below(Int.gap(a, b))) := by
+  have pack : forall m n : Nat, (m = 0 \/ n = 0) -> Int.above(Int.pack(m, n)) = m /\ Int.below(Int.pack(m, n)) = n := by
+    intro m
+    intro n
+    intro h
+    cases n with
+    | zero =>
+        split
+        refl
+        refl
+    | succ k =>
+        simp at h
+        simp
+        split
+        arith
+        refl
+  have parts := pack sub(a, b) sub(b, a)
+  have one : sub(a, b) = 0 \/ sub(b, a) = 0 := by
+    arith
+  have known := parts one
+  unfold Int.gap
+  rewrite -> known.left
+  rewrite -> known.right
+  arith
+
+theorem Int.arith_value_add (x y : Int)
+  : add(Int.above(Int.add(x, y)), add(Int.below(x), Int.below(y))) = add(add(Int.above(x), Int.above(y)), Int.below(Int.add(x, y))) := by
+  unfold Int.add
+  exact Int.arith_gap
+
+theorem Int.arith_value_mul (x y : Int)
+  : add(Int.above(Int.mul(x, y)), add(mul(Int.above(x), Int.below(y)), mul(Int.below(x), Int.above(y)))) = add(add(mul(Int.above(x), Int.above(y)), mul(Int.below(x), Int.below(y))), Int.below(Int.mul(x, y))) := by
+  unfold Int.mul
+  exact Int.arith_gap
+
+theorem Int.arith_value_neg (x : Int)
+  : add(Int.above(Int.neg(x)), Int.above(x)) = add(Int.below(x), Int.below(Int.neg(x))) := by
+  unfold Int.neg
+  exact Int.arith_gap
+
+-- The laws of a commutative ring.
+theorem Int.add_comm (x y : Int) : x + y = y + x := by
+  apply Int.arith_same
+  have a := Int.arith_value_add {x := x; y := y}
+  have b := Int.arith_value_add {x := y; y := x}
+  arith
+
+theorem Int.add_assoc (x y z : Int) : (x + y) + z = x + (y + z) := by
+  apply Int.arith_same
+  have a := Int.arith_value_add {x := x; y := y}
+  have b := Int.arith_value_add {x := x + y; y := z}
+  have c := Int.arith_value_add {x := y; y := z}
+  have d := Int.arith_value_add {x := x; y := y + z}
+  arith
+
+theorem Int.add_zero (x : Int) : x + 0 = x := by
+  apply Int.arith_same
+  have a := Int.arith_value_add {x := x; y := 0}
+  simp at a
+  arith
+
+theorem Int.mul_comm (x y : Int) : x * y = y * x := by
+  apply Int.arith_same
+  have a := Int.arith_value_mul {x := x; y := y}
+  have b := Int.arith_value_mul {x := y; y := x}
+  arith
+
+theorem Int.arith_value_mul_times (x y : Int)
+  : forall c : Nat, add(Int.above(Int.mul(x, y)), add(mul(Int.above(x), Int.below(y)), mul(Int.below(x), Int.above(y)))) * c = add(add(mul(Int.above(x), Int.above(y)), mul(Int.below(x), Int.below(y))), Int.below(Int.mul(x, y))) * c := by
+  intro c
+  rewrite -> Int.arith_value_mul
+  refl
+
+theorem Int.mul_assoc (x y z : Int) : (x * y) * z = x * (y * z) := by
+  apply Int.arith_same
+  have b := Int.arith_value_mul {x := x * y; y := z}
+  have d := Int.arith_value_mul {x := x; y := y * z}
+  have a1 := Int.arith_value_mul_times {x := x; y := y} Int.above(z)
+  have a2 := Int.arith_value_mul_times {x := x; y := y} Int.below(z)
+  have c1 := Int.arith_value_mul_times {x := y; y := z} Int.above(x)
+  have c2 := Int.arith_value_mul_times {x := y; y := z} Int.below(x)
+  arith
+
+theorem Int.one_mul (x : Int) : 1 * x = x := by
+  apply Int.arith_same
+  have a := Int.arith_value_mul {x := 1; y := x}
+  simp at a
+  arith
+
+theorem Int.zero_mul (x : Int) : 0 * x = 0 := by
+  apply Int.arith_same
+  have a := Int.arith_value_mul {x := 0; y := x}
+  simp at a
+  simp
+  arith
+
+theorem Int.add_mul (a b c : Int) : (a + b) * c = a * c + b * c := by
+  apply Int.arith_same
+  have s1 : forall k : Nat, add(Int.above(Int.add(a, b)), add(Int.below(a), Int.below(b))) * k = add(add(Int.above(a), Int.above(b)), Int.below(Int.add(a, b))) * k := by
+    intro k
+    rewrite -> Int.arith_value_add
+    refl
+  have p := s1 Int.above(c)
+  have q := s1 Int.below(c)
+  have r := Int.arith_value_mul {x := a + b; y := c}
+  have t := Int.arith_value_mul {x := a; y := c}
+  have u := Int.arith_value_mul {x := b; y := c}
+  have v := Int.arith_value_add {x := a * c; y := b * c}
+  arith
+
+theorem Int.add_neg (x : Int) : x + -x = 0 := by
+  apply Int.arith_same
+  have a := Int.arith_value_add {x := x; y := -x}
+  have b := Int.arith_value_neg {x := x}
+  simp
+  arith
+
+-- The names `arith` looks for.
+theorem Int.arith_add_assoc (a b c : Int) : (a + b) + c = a + (b + c) := by
+  exact Int.add_assoc
+
+theorem Int.arith_add_left_comm (a b c : Int) : a + (b + c) = b + (a + c) := by
+  rewrite <- Int.add_assoc {x := a; y := b; z := c}
+  rewrite -> Int.add_comm {x := a; y := b}
+  exact Int.add_assoc
+
+theorem Int.arith_add_zero (a : Int) : a + 0 = a := by
+  exact Int.add_zero
+
+theorem Int.arith_zero_add (a : Int) : 0 + a = a := by
+  rewrite -> Int.add_comm
+  exact Int.add_zero
+
+theorem Int.arith_zero_mul (a : Int) : 0 * a = 0 := by
+  exact Int.zero_mul
+
+theorem Int.arith_mul_comm (a b : Int) : a * b = b * a := by
+  exact Int.mul_comm
+
+theorem Int.arith_mul_assoc (a b c : Int) : (a * b) * c = a * (b * c) := by
+  exact Int.mul_assoc
+
+theorem Int.arith_mul_left_comm (a b c : Int) : a * (b * c) = b * (a * c) := by
+  rewrite <- Int.mul_assoc {x := a; y := b; z := c}
+  rewrite -> Int.mul_comm {x := a; y := b}
+  exact Int.mul_assoc
+
+theorem Int.arith_add_mul (a b c : Int) : (a + b) * c = a * c + b * c := by
+  exact Int.add_mul
+
+theorem Int.arith_mul_add (a b c : Int) : a * (b + c) = a * b + a * c := by
+  rewrite -> Int.mul_comm {x := a; y := b + c}
+  rewrite -> Int.add_mul
+  rewrite -> Int.mul_comm {x := b; y := a}
+  rewrite -> Int.mul_comm {x := c; y := a}
+  refl
+
+theorem Int.arith_atom (x : Int) : x = 1 * x + 0 := by
+  rewrite -> Int.one_mul
+  rewrite -> Int.add_zero
+  refl
+
+theorem Int.arith_add_swap (a b c d : Int) : (a + b) + (c + d) = (a + c) + (b + d) := by
+  rewrite -> Int.add_assoc {x := a; y := b; z := c + d}
+  rewrite -> Int.arith_add_left_comm {a := b; b := c; c := d}
+  rewrite <- Int.add_assoc {x := a; y := c; z := b + d}
+  refl
+
+theorem Int.arith_merge (a b m p q : Int)
+  : (a * m + p) + (b * m + q) = (a + b) * m + (p + q) := by
+  rewrite -> Int.arith_add_swap
+  rewrite -> Int.add_mul
+  refl
+
+theorem Int.arith_scale (c d m p : Int) : c * (d * m + p) = (c * d) * m + c * p := by
+  rewrite -> Int.arith_mul_add
+  rewrite -> Int.mul_assoc
+  refl
+
+theorem Int.arith_mono_scale (c m d n p : Int)
+  : (c * m) * (d * n + p) = (c * d) * (m * n) + (c * m) * p := by
+  rewrite -> Int.arith_mul_add
+  rewrite -> Int.mul_assoc {x := c; y := m; z := d * n}
+  rewrite -> Int.arith_mul_left_comm {a := m; b := d; c := n}
+  rewrite -> Int.mul_assoc {x := c; y := d; z := m * n}
+  refl
+
+theorem Int.arith_mono_const (c m k : Int) : (c * m) * k = (c * k) * m + 0 := by
+  rewrite -> Int.add_zero
+  rewrite -> Int.mul_assoc {x := c; y := m; z := k}
+  rewrite -> Int.mul_comm {x := m; y := k}
+  rewrite -> Int.mul_assoc {x := c; y := k; z := m}
+  refl
+
+-- The order, still through the two parts.
+theorem Int.arith_le_parts (x y : Int)
+  : x <= y <-> le(add(Int.above(x), Int.below(y)), add(Int.above(y), Int.below(x))) := by
+  unfold Int.le
+  refl
+
+theorem Int.arith_lt_iff_le (a b : Int) : a < b <-> a + 1 <= b := by
+  unfold Int.lt
+  refl
+
+theorem Int.arith_le_cancel (a b c : Int) : a + c <= b + c <-> a <= b := by
+  rewrite -> Int.arith_le_parts {x := a; y := b}
+  rewrite -> Int.arith_le_parts {x := a + c; y := b + c}
+  have v0 := Int.arith_value_add {x := a; y := c}
+  have v1 := Int.arith_value_add {x := b; y := c}
+  arith
+
+theorem Int.arith_lt_cancel (a b c : Int) : a + c < b + c <-> a < b := by
+  rewrite -> Int.arith_lt_iff_le {a := a; b := b}
+  rewrite -> Int.arith_lt_iff_le {a := a + c; b := b + c}
+  rewrite <- Int.arith_le_cancel {a := a + 1; b := b; c := c}
+  rewrite -> Int.add_assoc {x := a; y := c; z := 1}
+  rewrite -> Int.add_comm {x := c; y := 1}
+  rewrite <- Int.add_assoc {x := a; y := 1; z := c}
+  refl
+
+theorem Int.arith_eq_cancel (a b c : Int) : a + c = b + c <-> a = b := by
+  split
+  intro h
+  have back : forall x : Int, (x + c) + -c = x := by
+    intro x
+    rewrite -> Int.add_assoc
+    rewrite -> Int.add_neg
+    exact Int.add_zero
+  rewrite <- back a
+  rewrite -> h
+  exact back b
+  intro h
+  rewrite -> h
+  refl
+
+theorem Int.arith_le_comb (a b c d : Int) : a <= b -> c <= d -> a + c <= b + d := by
+  rewrite -> Int.arith_le_parts {x := a; y := b}
+  rewrite -> Int.arith_le_parts {x := c; y := d}
+  rewrite -> Int.arith_le_parts {x := a + c; y := b + d}
+  have v0 := Int.arith_value_add {x := a; y := c}
+  have v1 := Int.arith_value_add {x := b; y := d}
+  arith
+
+theorem Int.arith_le_scale (k : Nat) (a b : Int) : a <= b -> Int.of(k) * a <= Int.of(k) * b := by
+  rewrite -> Int.arith_le_parts {x := a; y := b}
+  rewrite -> Int.arith_le_parts {x := Int.of(k) * a; y := Int.of(k) * b}
+  intro h
+  have scaled := Nat.arith_le_scale {k := k} h
+  have v0 := Int.arith_value_mul {x := Int.of(k); y := a}
+  have v1 := Int.arith_value_mul {x := Int.of(k); y := b}
+  simp at v0
+  simp at v1
+  arith
+
+theorem Int.arith_le_of_eq (a b : Int) : a = b -> a <= b := by
+  intro h
+  rewrite -> h
+  rewrite -> Int.arith_le_parts
+  arith
+
+theorem Int.arith_ge_of_eq (a b : Int) : a = b -> b <= a := by
+  intro h
+  rewrite -> h
+  rewrite -> Int.arith_le_parts
+  arith
+
+theorem Int.arith_antisymm (a b : Int) : a <= b -> b <= a -> a = b := by
+  rewrite -> Int.arith_le_parts {x := a; y := b}
+  rewrite -> Int.arith_le_parts {x := b; y := a}
+  intro h
+  intro k
+  apply Int.arith_same
+  arith
+
+theorem Int.arith_total (a b : Int) : a <= b \/ b + 1 <= a := by
+  rewrite -> Int.arith_le_parts {x := a; y := b}
+  rewrite -> Int.arith_le_parts {x := b + 1; y := a}
+  have v := Int.arith_value_add {x := b; y := 1}
+  simp at v
+  arith
+
+theorem Int.arith_total_lt (a b : Int) : a < b \/ b <= a := by
+  rewrite -> Int.arith_lt_iff_le
+  cases Int.arith_total {a := b; b := a} with
+  | left h =>
+      right
+      exact h
+  | right h =>
+      left
+      exact h
+
+theorem Int.arith_eq_cases (a b : Int) : a = b \/ (a + 1 <= b \/ b + 1 <= a) := by
+  cases Int.arith_total {a := a; b := b} with
+  | left h =>
+      cases Int.arith_total {a := b; b := a} with
+      | left k =>
+          left
+          exact Int.arith_antisymm h k
+      | right k =>
+          right
+          left
+          exact k
+  | right h =>
+      right
+      right
+      exact h
+
+theorem Int.arith_ne_cases (a b : Int) : not (a = b) -> a + 1 <= b \/ b + 1 <= a := by
+  intro h
+  cases Int.arith_eq_cases {a := a; b := b} with
+  | left k =>
+      exfalso
+      exact h k
+  | right k =>
+      exact k
+
+-- Natural numbers inside the integers.
+theorem Int.arith_num_add (a b : Nat) : Int.of(a) + Int.of(b) = Int.of(a + b) := by
+  apply Int.arith_same
+  have v := Int.arith_value_add {x := Int.of(a); y := Int.of(b)}
+  simp at v
+  simp
+  arith
+
+theorem Int.arith_num_mul (a b : Nat) : Int.of(a) * Int.of(b) = Int.of(a * b) := by
+  apply Int.arith_same
+  have v := Int.arith_value_mul {x := Int.of(a); y := Int.of(b)}
+  simp at v
+  simp
+  arith
+
+theorem Int.arith_num_eq (a b : Nat) : Int.of(a) = Int.of(b) <-> a = b := by
+  split
+  intro h
+  simp at h
+  exact h
+  intro h
+  rewrite -> h
+  refl
+
+theorem Int.arith_num_le (a b : Nat) : Int.of(a) <= Int.of(b) <-> a <= b := by
+  rewrite -> Int.arith_le_parts
+  simp
+  arith
+
+theorem Int.arith_num_lt (a b : Nat) : Int.of(a) < Int.of(b) <-> a < b := by
+  rewrite -> Int.arith_lt_iff_le
+  rewrite -> Int.arith_num_add {a := a; b := 1}
+  rewrite -> Int.arith_num_le
+  arith
+
+theorem Int.arith_num_nonneg (a : Nat) : 0 <= Int.of(a) := by
+  rewrite -> Int.arith_num_le
+  arith
+
+theorem Int.arith_neg_succ (n : Nat) : Int.negSucc(n) = -Int.of(n + 1) := by
+  unfold Int.neg
+  refl
+
+-- From here `arith` can already do sums and products of integers. The
+-- rest teaches it subtraction, and rounding.
+theorem Int.arith_diff_add (a qa pa b qb pb : Int)
+  : a + qa = pa -> b + qb = pb -> (a + b) + (qa + qb) = pa + pb := by
+  intro h
+  intro k
+  rewrite <- h
+  rewrite <- k
+  exact Int.arith_add_swap
+
+theorem Int.arith_diff_mul (a qa pa b qb pb : Int)
+  : a + qa = pa -> b + qb = pb -> a * b + (pa * qb + qa * pb) = pa * pb + qa * qb := by
+  intro h
+  intro k
+  rewrite all <- h
+  rewrite all <- k
+  arith
+
+theorem Int.arith_diff_neg (a q p : Int) : a + q = p -> -a + p = q := by
+  intro h
+  rewrite <- h
+  rewrite <- Int.add_assoc
+  rewrite -> Int.add_comm {x := -a; y := a}
+  rewrite -> Int.add_neg
+  exact Int.arith_zero_add
+
+theorem Int.arith_diff_sub (a qa pa b qb pb : Int)
+  : a + qa = pa -> b + qb = pb -> (a - b) + (qa + pb) = pa + qb := by
+  intro h
+  intro k
+  unfold Int.sub
+  exact Int.arith_diff_add h (Int.arith_diff_neg k)
+
+theorem Int.arith_diff_cancel (e q p c : Int) : e + (q + c) = p + c -> e + q = p := by
+  rewrite <- Int.add_assoc
+  rewrite -> Int.arith_eq_cancel
+  intro h
+  exact h
+
+theorem Int.arith_diff_le (a qa pa b qb pb : Int)
+  : a + qa = pa -> b + qb = pb -> (a <= b <-> pa + qb <= pb + qa) := by
+  arith
+
+theorem Int.arith_diff_eq (a qa pa b qb pb : Int)
+  : a + qa = pa -> b + qb = pb -> (a = b <-> pa + qb = pb + qa) := by
+  arith
+
+theorem Int.arith_diff_lt (a qa pa b qb pb : Int)
+  : a + qa = pa -> b + qb = pb -> (a < b <-> pa + qb < pb + qa) := by
+  arith
+
+theorem Int.arith_tighten (g r : Nat) (a b : Int)
+  : Int.of(g) * a <= Int.of(g) * b + Int.of(r) -> r + 1 <= g -> a <= b := by
+  intro h
+  intro small
+  cases Int.arith_total {a := a; b := b} with
+  | left yes =>
+      exact yes
+  | right no =>
+      exfalso
+      have scaled := Int.arith_le_scale {k := g} no
+      have small2 : Int.of(r + 1) <= Int.of(g) := by
+        rewrite -> Int.arith_num_le
+        exact small
+      arith

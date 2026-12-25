@@ -9,13 +9,16 @@
 //! cannot be wrong, only slow.
 
 use std::collections::BTreeSet;
+use std::rc::Rc;
 
 use hol_elab::Env;
 use hol_kernel::{
-    abs, beta_norm_conv, forall_elim, inst_type, mk_comb, refl, sym, trans, Name, Term, TermView,
-    Thm, TypeSubst,
+    abs, beta_norm_conv, eta, forall_elim, inst_type, mk_comb, refl, sym, trans, Name, Term,
+    TermView, Thm, Type, TypeSubst, SET,
 };
 
+use crate::eval::{is_ground, Evaluator};
+use crate::num::Num;
 use crate::unify::{is_meta_name, Subst};
 
 #[derive(Clone, Debug)]
@@ -117,6 +120,11 @@ impl Rule {
 #[derive(Clone, Debug, Default)]
 pub struct Rules {
     pub rules: Vec<Rule>,
+    /// Computes with numbers too large to be successor towers. Absent
+    /// where arithmetic is done by hand.
+    pub numbers: Option<Rc<Num>>,
+    /// Evaluates closed terms outright. Absent in the same places.
+    pub evaluator: Option<Rc<Evaluator>>,
 }
 
 impl Rules {
@@ -187,7 +195,15 @@ impl Rules {
                 rules.push(rule);
             }
         }
-        Rules { rules }
+        let numbers = recursion.then(|| Num::shared(env)).flatten();
+        let evaluator = recursion
+            .then(|| Evaluator::new(env).map(Rc::new))
+            .flatten();
+        Rules {
+            rules,
+            numbers,
+            evaluator,
+        }
     }
 
     /// Only the equation of one definition.
@@ -209,7 +225,11 @@ impl Rules {
                 }
             }
         }
-        Rules { rules }
+        Rules {
+            rules,
+            numbers: None,
+            evaluator: None,
+        }
     }
 
     /// Adds `x = x <-> True` and the `True`/`False` propositional
@@ -264,6 +284,8 @@ impl Rules {
             .partition(|r| r.name == "equation");
         Rules {
             rules: eqs.into_iter().chain(rest).collect(),
+            numbers: self.numbers.clone(),
+            evaluator: self.evaluator.clone(),
         }
     }
 
@@ -295,6 +317,13 @@ fn rigid_head(t: &Term) -> Option<(&Name, usize)> {
 
 /// Tries every rule at the root of `t`. Returns `|- t = t'`.
 pub(crate) fn rewrite_root(subst: &Subst, rules: &Rules, t: &Term) -> Option<Thm> {
+    if let Some(numbers) = &rules.numbers {
+        if Num::needs_binary(t) {
+            // Nothing else may touch such a term: the successor
+            // equations would unroll it one unit at a time.
+            return numbers.compute(t);
+        }
+    }
     let head = rigid_head(t);
     // Computed only if some rule matches: most nodes match none.
     let mut own_metas: Option<BTreeSet<Name>> = None;
@@ -367,15 +396,66 @@ pub(crate) fn rewrite_children(
             mk_comb(&cf, &cx).map(Some)
         }
         TermView::Lam(..) => {
-            let (var, body) = t.open_fresh(&BTreeSet::new()).expect("lambda");
-            visit(&body)?.map(|cb| abs(&var, &cb)).transpose()
+            let (mut var, body) = t.open_fresh(&BTreeSet::new()).expect("lambda");
+            let Some(mut inner) = visit(&body)? else {
+                return Ok(None);
+            };
+            // A hypothesis used below may be about another variable of the
+            // same name. Then the bound one needs a different name.
+            if inner.hyps().iter().any(|hyp| hyp.contains_var(&var)) {
+                let avoid = inner.hyps().iter().flat_map(Term::free_var_names).collect();
+                let (renamed, body) = t.open_fresh(&avoid).expect("lambda");
+                var = renamed;
+                match visit(&body)? {
+                    Some(again) => inner = again,
+                    None => return Ok(None),
+                }
+            }
+            abs(&var, &inner).map(Some)
         }
         _ => Ok(None),
     }
 }
 
+/// `|- t = t'` with every `fun x => f(x)` in `t` written `f`.
+pub fn eta_norm_conv(t: &Term) -> hol_kernel::Result<Thm> {
+    fn go(t: &Term) -> hol_kernel::Result<Option<Thm>> {
+        let inside = rewrite_children(t, go)?;
+        let current = inside.as_ref().map(rhs).unwrap_or_else(|| t.clone());
+        if !matches!(current.view(), TermView::Lam(..)) {
+            return Ok(inside);
+        }
+        match (inside, eta(&current)) {
+            (Some(done), Ok(step)) => trans(&done, &step).map(Some),
+            (None, Ok(step)) => Ok(Some(step)),
+            (inside, Err(_)) => Ok(inside),
+        }
+    }
+    match go(t)? {
+        Some(conv) => Ok(conv),
+        None => refl(t),
+    }
+}
+
+/// Whether `t` is a number still to be worked out, with no unknowns.
+fn is_closed_calculation(t: &Term) -> bool {
+    matches!(t.ty(), Type::Con(name, _) if matches!(name.as_str(), "Nat" | "Int"))
+        && t.strip_app().0.as_const().is_some_and(|(name, _)| {
+            !matches!(name.as_str(), "zero" | "succ" | "Int.of" | "Int.negSucc")
+        })
+        && !hol_elab::num::is_digit(t)
+        && is_ground(t)
+}
+
 /// One bottom-up pass. Returns `None` when nothing changed.
 fn rewrite_pass(subst: &Subst, rules: &Rules, t: &Term) -> hol_kernel::Result<Option<Thm>> {
+    if let Some(evaluator) = &rules.evaluator {
+        if is_closed_calculation(t) {
+            if let Some(value) = evaluator.evaluate_shown(t) {
+                return Ok(Some(value));
+            }
+        }
+    }
     let inner = rewrite_children(t, |child| rewrite_pass(subst, rules, child))?;
     let current = match &inner {
         Some(c) => rhs(c),
@@ -502,7 +582,15 @@ pub fn head_unfold(subst: &Subst, rules: &Rules, t: &Term) -> hol_kernel::Result
             continue;
         }
         if !rules.is_def_constant(name) {
-            break;
+            // A set defined by recursion, at a known constructor.
+            let is_set = matches!(current.ty(), Type::Con(name, _) if name.as_str() == SET);
+            match rewrite_root(subst, rules, &current).filter(|_| is_set) {
+                Some(step) => {
+                    acc = trans(&acc, &step)?;
+                    continue;
+                }
+                None => break,
+            }
         }
         let Some(head_eq) = rewrite_root(subst, rules, head) else {
             break;
@@ -539,6 +627,8 @@ fn read_membership(
                 })
                 .cloned()
                 .collect(),
+            numbers: None,
+            evaluator: None,
         };
         return Ok(normalize(subst, &projections, unfolded)?.0);
     }

@@ -565,6 +565,19 @@ impl Theory {
                     "equation `{equation}` has the free variable `{var}`; quantify it"
                 );
             }
+            // As in `new_def`: an equation such as
+            // `f 0 = forall x y : A. x = y` with no `A` in the type of
+            // `f` would equate what it says about different types.
+            let mut equation_vars = BTreeSet::new();
+            equation.type_vars(&mut equation_vars);
+            let mut type_vars = BTreeSet::new();
+            f_ty.type_vars(&mut type_vars);
+            if let Some(extra) = equation_vars.difference(&type_vars).next() {
+                bail!(
+                    "new_recfun",
+                    "an equation of `{f}` mentions the type variable `{extra}`, which does not occur in its type `{f_ty}`"
+                );
+            }
             let mut body = equation.clone();
             let mut avoid = BTreeSet::new();
             let mut binders = Vec::new();

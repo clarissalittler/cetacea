@@ -7,3 +7,4 @@ edition = "2021"
 hol_kernel = { path = "../hol_kernel" }
 hol_syntax = { path = "../hol_syntax" }
 hol_elab = { path = "../hol_elab" }
+num-bigint = { version = "0.4", default-features = false, features = ["std"] }

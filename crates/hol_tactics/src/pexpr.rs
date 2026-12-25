@@ -15,7 +15,7 @@ use hol_kernel::{
 };
 use hol_syntax::{Expr, Ident, InstArg, Projection, ProofExpr, Span};
 
-use crate::conv::{head_unfold, normalize, rhs, Rules};
+use crate::conv::{eta_norm_conv, head_unfold, normalize, rhs, Rules};
 use crate::proof::Goal;
 use crate::unify::{meta_display_name, schematize, Subst};
 
@@ -172,7 +172,12 @@ impl<'a> ProofCtx<'a> {
     /// A note for an unknown proof name: the import alias that owns it,
     /// or the closest hypothesis or theorem name.
     fn suggest_name(&self, name: &str, hyps: &[String]) -> Option<String> {
-        let theorems: Vec<String> = self.env.theorems().map(|t| t.name.to_string()).collect();
+        let theorems: Vec<String> = self
+            .env
+            .theorems()
+            .filter(|t| !t.is_internal())
+            .map(|t| t.name.to_string())
+            .collect();
         // `add_comm` after `import ... as nat` is `nat.add_comm`.
         if !name.contains('.') {
             let owners: Vec<&String> = theorems
@@ -478,6 +483,34 @@ impl<'a> ProofCtx<'a> {
                 let bridge = trans(&nc, &sym(&ne).map_err(kernel(span))?).map_err(kernel(span))?;
                 return Ok(Some(bridge));
             }
+        }
+        // One side of an equation may settle what the unknowns are, and
+        // the other side then agree after computing.
+        if let (Some((a, b)), Some((x, y))) = (concl.dest_eq(), expected.dest_eq()) {
+            for (from, to) in [(a, x), (b, y)] {
+                let mut trial = self.subst.clone();
+                if !trial.unify(from, to) {
+                    continue;
+                }
+                let before = std::mem::replace(&mut self.subst, trial);
+                let whole = self.subst.apply(&concl);
+                let wanted = self.subst.apply(&expected);
+                let nc = self.norm(&whole).map_err(kernel(span))?;
+                let ne = self.norm(&wanted).map_err(kernel(span))?;
+                if rhs(&nc) == rhs(&ne) {
+                    let back = sym(&ne).map_err(kernel(span))?;
+                    return Ok(Some(trans(&nc, &back).map_err(kernel(span))?));
+                }
+                self.subst = before;
+            }
+        }
+        // `f` and `fun x => f(x)` are the same function.
+        let eta = |conv: &Thm| trans(conv, &eta_norm_conv(&rhs(conv))?);
+        let nc = eta(&nc).map_err(kernel(span))?;
+        let ne = eta(&ne).map_err(kernel(span))?;
+        if rhs(&nc) == rhs(&ne) {
+            let bridge = trans(&nc, &sym(&ne).map_err(kernel(span))?).map_err(kernel(span))?;
+            return Ok(Some(bridge));
         }
         Err(Diagnostic::new(
             span,

@@ -3,6 +3,8 @@
 //! (`x = x <-> True`), and propositional simplifications with `True` and
 //! `False`. Every rule is a kernel theorem built from primitive rules.
 
+use std::collections::BTreeMap;
+
 use hol_elab::{elab_theorem_header, Env};
 use hol_kernel::{
     and_intro, and_left, and_right, assume, beta_norm, eta, exists_elim, exists_intro, false_elim,
@@ -80,6 +82,131 @@ pub fn datatype_rules(env: &Env) -> Vec<(String, Thm)> {
         }
     }
     out
+}
+
+/// Injectivity and distinctness of one datatype's constructors as
+/// biconditionals, by constructor name.
+#[allow(clippy::type_complexity)]
+pub(crate) fn datatype_rules_for(
+    info: &DatatypeInfo,
+) -> (BTreeMap<Name, Thm>, BTreeMap<(Name, Name), Thm>) {
+    let injective = info
+        .ctors
+        .iter()
+        .filter_map(|ctor| {
+            let rule = injectivity_iff(&ctor.name, ctor.injective.as_ref()?).ok()?;
+            Some((ctor.name.clone(), rule))
+        })
+        .collect();
+    let mut distinct = BTreeMap::new();
+    let pairs = (0..info.ctors.len()).flat_map(|i| (i + 1..info.ctors.len()).map(move |j| (i, j)));
+    for ((i, j), thm) in pairs.zip(&info.distinct) {
+        let (first, second) = (&info.ctors[i], &info.ctors[j]);
+        let built = (|| {
+            let (opened, vars) = open_foralls(thm)?;
+            let forward = regeneralize(negation_as_iff(&opened)?, &vars)?;
+            // The other way round, the second constructor's arguments
+            // come first.
+            let (xs, ys) = vars.split_at(first.args.len());
+            let swapped: Vec<Term> = ys.iter().chain(xs).cloned().collect();
+            let backward = regeneralize(negation_as_iff(&flip_negation(&opened)?)?, &swapped)?;
+            hol_kernel::Result::Ok((forward, backward))
+        })();
+        if let Ok((forward, backward)) = built {
+            distinct.insert((first.name.clone(), second.name.clone()), forward);
+            distinct.insert((second.name.clone(), first.name.clone()), backward);
+        }
+    }
+    (injective, distinct)
+}
+
+/// For a datatype that is not recursive, what a quantifier over it means
+/// constructor by constructor:
+/// `forall P. (forall v. P v) <-> (forall xs. P (c1 xs)) /\ ...` and
+/// `forall P. (exists v. P v) <-> (exists xs. P (c1 xs)) \/ ...`.
+pub(crate) fn case_rules(info: &DatatypeInfo) -> hol_kernel::Result<(Thm, Thm)> {
+    let ty = info.generic_type();
+    let p = Term::free("P", Type::fun(ty.clone(), Type::prop()));
+    let v = Term::free("v", ty);
+    let p_v = Term::app(&p, &v)?;
+    let eta_p = eta(&Term::lam(&v, &p_v)?)?;
+    // The steps of the induction principle at `P` are the universal
+    // instances; read the constructor patterns off them.
+    let opened = forall_elim(&info.induction, &p)?;
+    let mut rest = opened.concl().clone();
+    let mut patterns: Vec<(Vec<Term>, Term)> = Vec::new();
+    let mut steps = Vec::new();
+    for _ in &info.ctors {
+        let (step, tail) = rest
+            .dest_imp()
+            .map(|(a, b)| (a.clone(), b.clone()))
+            .ok_or_else(|| KernelError::new("cases", "unexpected induction principle"))?;
+        let (instance, vars) = open_foralls(&assume(&step)?)?;
+        let (_, pattern) = instance
+            .concl()
+            .as_app()
+            .ok_or_else(|| KernelError::new("cases", "unexpected induction step"))?;
+        patterns.push((vars, pattern.clone()));
+        steps.push(step);
+        rest = tail;
+    }
+
+    let all_stmt = Term::forall(&v, &p_v)?;
+    let assumed = assume(&all_stmt)?;
+    let parts: Vec<Thm> = patterns
+        .iter()
+        .map(|(vars, pattern)| regeneralize(forall_elim(&assumed, pattern)?, vars))
+        .collect::<hol_kernel::Result<_>>()?;
+    let joined = join_thms(&parts).ok_or_else(|| KernelError::new("cases", "no constructors"))?;
+    let forward = imp_intro(&all_stmt, &joined)?;
+    let conj = conjoin(&steps)?;
+    let mut by_induction = opened;
+    for component in split_conjunction(&assume(&conj)?, steps.len())? {
+        by_induction = imp_elim(&by_induction, &component)?;
+    }
+    let all_iff = iff_of(forward, imp_intro(&conj, &by_induction)?)?;
+    let (all_head, _) = all_stmt.as_app().expect("quantifier");
+    let all_eta = mk_comb(&refl(all_head)?, &eta_p)?;
+    let all_rule = forall_intro(&p, &trans(&sym(&all_eta)?, &all_iff)?)?;
+
+    let ex_stmt = Term::exists(&v, &p_v)?;
+    let instances: Vec<Term> = patterns
+        .iter()
+        .map(|(vars, pattern)| Term::existss(vars, &Term::app(&p, pattern)?))
+        .collect::<hol_kernel::Result<_>>()?;
+    let disj = disjoin(&instances)?;
+    // Backward: open each disjunct's witnesses and use the constructor.
+    let mut from_each = Vec::new();
+    for ((vars, pattern), instance) in patterns.iter().zip(&instances) {
+        let body = Term::app(&p, pattern)?;
+        let mut thm = exists_intro(&ex_stmt, pattern, &assume(&body)?)?;
+        // Close the variables innermost first.
+        for i in (0..vars.len()).rev() {
+            let statement = Term::existss(&vars[i..], &body)?;
+            thm = exists_elim(&assume(&statement)?, &vars[i], &thm)?;
+        }
+        debug_assert!(thm.has_hyp(instance));
+        from_each.push(thm);
+    }
+    let backward = imp_intro(&disj, &eliminate(&instances, &from_each)?)?;
+    let motive = Term::lam(&v, &Term::imp(&p_v, &disj)?)?;
+    let mut covered = beta_norm(&forall_elim(&info.induction, &motive)?)?;
+    for (i, (vars, pattern)) in patterns.iter().enumerate() {
+        let body = Term::app(&p, pattern)?;
+        let mut thm = assume(&body)?;
+        for k in (0..vars.len()).rev() {
+            thm = exists_intro(&Term::existss(&vars[k..], &body)?, &vars[k], &thm)?;
+        }
+        let step = imp_intro(&body, &inject(&instances, i, thm)?)?;
+        covered = imp_elim(&covered, &regeneralize(step, vars)?)?;
+    }
+    let at_v = imp_elim(&forall_elim(&covered, &v)?, &assume(&p_v)?)?;
+    let forward = imp_intro(&ex_stmt, &exists_elim(&assume(&ex_stmt)?, &v, &at_v)?)?;
+    let ex_iff = iff_of(forward, backward)?;
+    let (ex_head, _) = ex_stmt.as_app().expect("quantifier");
+    let ex_eta = mk_comb(&refl(ex_head)?, &eta_p)?;
+    let ex_rule = forall_intro(&p, &trans(&sym(&ex_eta)?, &ex_iff)?)?;
+    Ok((all_rule, ex_rule))
 }
 
 /// From `|- a = b -> False`, `|- b = a -> False`.

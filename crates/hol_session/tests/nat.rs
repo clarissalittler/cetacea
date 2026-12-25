@@ -273,10 +273,7 @@ theorem wrong_list (l : List Nat) : length(l) = 0 := by
         .find(|d| d.severity == Severity::Error)
         .unwrap();
     assert!(
-        error
-            .notes
-            .iter()
-            .any(|n| n.contains("false when l = cons(")),
+        error.notes.iter().any(|n| n.contains("false when l = [")),
         "{:?}",
         error.notes
     );

@@ -1,0 +1,354 @@
+mode constructive
+
+import degree.ctea
+
+-- Two graphs are isomorphic when they are the same graph drawn with
+-- other names: `g` renames the vertices, `h` renames the edges, and each
+-- edge joins the renamed vertices.
+def IsIsomorphism (V E W F : Type) (G : Graph V E) (H : Graph W F) (g : V -> W) (h : E -> F) : Prop
+  := (MapsTo(g, verts(G), verts(H)) /\ InjectiveOn(g, verts(G)) /\ SurjectiveOn(g, verts(G), verts(H)))
+    /\ (MapsTo(h, edges(G), edges(H)) /\ InjectiveOn(h, edges(G)) /\ SurjectiveOn(h, edges(G), edges(H)))
+    /\ (forall (e : E) (x y : V), Joins(G, e, x, y) -> Joins(H, h(e), g(x), g(y)))
+
+def Isomorphic (V E W F : Type) (G : Graph V E) (H : Graph W F) : Prop
+  := exists (g : V -> W) (h : E -> F), IsIsomorphism(G, H, g, h)
+
+theorem isomorphic_refl (V E : Type) (G : Graph V E) : Isomorphic(G, G) := by
+  unfold Isomorphic
+  exists fun x : V => x
+  exists fun e : E => e
+  unfold IsIsomorphism
+  split
+  auto
+  split
+  auto
+  auto
+
+theorem bijection_compose (A B C : Type) (f : A -> B) (g : B -> C) (S : Set A) (T : Set B) (U : Set C)
+  : (MapsTo(f, S, T) /\ InjectiveOn(f, S) /\ SurjectiveOn(f, S, T))
+    -> (MapsTo(g, T, U) /\ InjectiveOn(g, T) /\ SurjectiveOn(g, T, U))
+    -> (MapsTo(fun x : A => g(f(x)), S, U) /\ InjectiveOn(fun x : A => g(f(x)), S)
+        /\ SurjectiveOn(fun x : A => g(f(x)), S, U)) := by
+  intro first
+  intro second
+  obtain fm fi fs := first
+  obtain gm gi gs := second
+  split
+  auto
+  split
+  auto
+  unfold SurjectiveOn
+  intro z
+  intro hz
+  obtain y hy yz := gs z hz
+  obtain x hx xy := fs y hy
+  exists x
+  split
+  exact hx
+  auto
+
+theorem isomorphic_trans (V E W F X D : Type) (G : Graph V E) (H : Graph W F) (K : Graph X D)
+  : Isomorphic(G, H) -> Isomorphic(H, K) -> Isomorphic(G, K) := by
+  intro one
+  intro two
+  unfold Isomorphic at one
+  unfold Isomorphic at two
+  obtain g h first := one
+  obtain g2 h2 second := two
+  unfold IsIsomorphism at first
+  unfold IsIsomorphism at second
+  obtain v1 e1 j1 := first
+  obtain v2 e2 j2 := second
+  unfold Isomorphic
+  exists fun x : V => g2(g(x))
+  exists fun e : E => h2(h(e))
+  unfold IsIsomorphism
+  split
+  exact bijection_compose v1 v2
+  split
+  exact bijection_compose e1 e2
+  intro e
+  intro x
+  intro y
+  intro hj
+  exact j2 h(e) g(x) g(y) (j1 e x y hj)
+
+-- What isomorphic graphs share. To show that two graphs are not
+-- isomorphic, find one of these on which they differ.
+theorem iso_vertex_count (V E W F : Type) (G : Graph V E) (H : Graph W F) (g : V -> W) (h : E -> F) (n : Nat)
+  : IsIsomorphism(G, H, g, h) -> HasCard(verts(G), n) -> HasCard(verts(H), n) := by
+  intro iso
+  intro hn
+  unfold IsIsomorphism at iso
+  obtain v e j := iso
+  apply card_of_bijection {f := g; S := verts(G)}
+  exact hn
+  exact v.left
+  exact v.right.left
+  exact v.right.right
+
+theorem iso_edge_count (V E W F : Type) (G : Graph V E) (H : Graph W F) (g : V -> W) (h : E -> F) (n : Nat)
+  : IsIsomorphism(G, H, g, h) -> HasCard(edges(G), n) -> HasCard(edges(H), n) := by
+  intro iso
+  intro hn
+  unfold IsIsomorphism at iso
+  obtain v e j := iso
+  apply card_of_bijection {f := h; S := edges(G)}
+  exact hn
+  exact e.left
+  exact e.right.left
+  exact e.right.right
+
+theorem joins_same_ends (V E : Type) (G : Graph V E) (e : E) (a b c d : V)
+  : Joins(G, e, a, b) -> Joins(G, e, c, d) -> (a = c /\ b = d) \/ (a = d /\ b = c) := by
+  auto
+
+-- The edges of `H` say as much about `G` as the other way around.
+theorem iso_joins_back (V E W F : Type) (G : Graph V E) (H : Graph W F) (g : V -> W) (h : E -> F) (e : E) (x y : V)
+  : IsGraph(G) -> IsIsomorphism(G, H, g, h) -> e in edges(G) -> x in verts(G) -> y in verts(G)
+    -> Joins(H, h(e), g(x), g(y)) -> Joins(G, e, x, y) := by
+  intro hg
+  intro iso
+  intro he
+  intro hx
+  intro hy
+  intro hj
+  unfold IsIsomorphism at iso
+  obtain v es j := iso
+  obtain gmap ginj gsurj := v
+  have there : Joins(G, e, fst(ends(G, e)), snd(ends(G, e))) := by
+    auto
+  have both := joins_vertices hg there
+  have moved := j e fst(ends(G, e)) snd(ends(G, e)) there
+  cases joins_same_ends hj moved with
+  | left c =>
+      have ex := ginj x fst(ends(G, e)) hx both.left c.left
+      have ey := ginj y snd(ends(G, e)) hy both.right c.right
+      rewrite -> ex
+      rewrite -> ey
+      exact there
+  | right c =>
+      have ex := ginj x snd(ends(G, e)) hx both.right c.left
+      have ey := ginj y fst(ends(G, e)) hy both.left c.right
+      rewrite -> ex
+      rewrite -> ey
+      exact joins_symm there
+
+-- Renaming a walk.
+defrec mapWalk (V E W F : Type) (g : V -> W) (h : E -> F) (p : List (Prod E V)) : List (Prod F W) on p
+| nil => nil
+| cons s t => cons((h(fst(s)), g(snd(s))), mapWalk(g, h, t))
+
+theorem mapWalk_length (V E W F : Type) (g : V -> W) (h : E -> F) (p : List (Prod E V))
+  : length(mapWalk(g, h, p)) = length(p) := by
+  induction p with
+  | nil =>
+      refl
+  | cons s t ih =>
+      simp [ih]
+      refl
+
+theorem mapWalk_edge (V E W F : Type) (g : V -> W) (h : E -> F) (f : F) (p : List (Prod E V))
+  : elem(f, walkEdges(mapWalk(g, h, p))) -> exists e : E, elem(e, walkEdges(p)) /\ h(e) = f := by
+  induction p with
+  | nil =>
+      auto
+  | cons s t ih =>
+      auto
+
+theorem iso_walk (V E W F : Type) (G : Graph V E) (H : Graph W F) (g : V -> W) (h : E -> F) (y : V) (p : List (Prod E V))
+  : IsIsomorphism(G, H, g, h) -> forall x : V, Walk(G, x, p, y) -> Walk(H, g(x), mapWalk(g, h, p), g(y)) := by
+  intro iso
+  unfold IsIsomorphism at iso
+  obtain v es j := iso
+  induction p with
+  | nil =>
+      auto
+  | cons s t ih =>
+      intro x
+      intro hw
+      simp at hw
+      have step := j fst(s) x snd(s) hw.right.left
+      have rest := ih snd(s) hw.right.right
+      auto
+
+theorem iso_reachable (V E W F : Type) (G : Graph V E) (H : Graph W F) (g : V -> W) (h : E -> F) (x y : V)
+  : IsIsomorphism(G, H, g, h) -> Reachable(G, x, y) -> Reachable(H, g(x), g(y)) := by
+  intro iso
+  intro r
+  unfold Reachable at r
+  obtain p hp := r
+  unfold Reachable
+  exists mapWalk(g, h, p)
+  exact iso_walk iso x hp
+
+theorem iso_connected (V E W F : Type) (G : Graph V E) (H : Graph W F) (g : V -> W) (h : E -> F)
+  : IsIsomorphism(G, H, g, h) -> Connected(G) -> Connected(H) := by
+  intro iso
+  intro hc
+  have iso2 := iso
+  unfold IsIsomorphism at iso
+  obtain v es j := iso
+  obtain gmap ginj gsurj := v
+  unfold Connected
+  intro a
+  intro b
+  intro ha
+  intro hb
+  obtain x hx ax := gsurj a ha
+  obtain y hy bY := gsurj b hb
+  rewrite <- ax
+  rewrite <- bY
+  apply iso_reachable iso2
+  exact hc x y hx hy
+
+-- A renamed circuit is a circuit of the same length.
+theorem iso_trail_edges (V E W F : Type) (G : Graph V E) (g : V -> W) (h : E -> F) (y : V) (p : List (Prod E V))
+  : InjectiveOn(h, edges(G)) -> forall x : V, Walk(G, x, p, y) -> Nodup(walkEdges(p))
+    -> Nodup(walkEdges(mapWalk(g, h, p))) := by
+  intro inj
+  induction p with
+  | nil =>
+      auto
+  | cons s t ih =>
+      intro x
+      intro hw
+      intro nd
+      simp at hw
+      simp at nd
+      simp
+      split
+      intro again
+      obtain e used same := mapWalk_edge again
+      have e_in : e in edges(G) := walk_edges_inside snd(s) hw.right.right used
+      have equal : e = fst(s) := by
+        apply inj e fst(s) e_in
+        exact hw.right.left.left
+        exact same
+      auto
+      exact ih snd(s) hw.right.right nd.right
+
+theorem iso_circuit (V E W F : Type) (G : Graph V E) (H : Graph W F) (g : V -> W) (h : E -> F) (x : V) (p : List (Prod E V))
+  : IsIsomorphism(G, H, g, h) -> Circuit(G, x, p)
+    -> Circuit(H, g(x), mapWalk(g, h, p)) /\ length(mapWalk(g, h, p)) = length(p) := by
+  intro iso
+  intro hc
+  split
+  unfold Circuit at hc
+  unfold Trail at hc
+  unfold Circuit
+  unfold Trail
+  split
+  split
+  exact iso_walk iso x hc.left.left
+  unfold IsIsomorphism at iso
+  exact iso_trail_edges iso.right.left.right.left x hc.left.left hc.left.right
+  cases p with
+  | nil =>
+      auto
+  | cons s t =>
+      auto
+  exact mapWalk_length
+
+mode classical
+
+theorem meets_is_end (V E : Type) (G : Graph V E) (e : E) (x y v : V)
+  : Joins(G, e, x, y) -> Meets(G, e, v) -> x = v \/ y = v := by
+  auto
+
+-- Vertices that correspond have the same degree.
+theorem iso_degree (V E W F : Type) (G : Graph V E) (H : Graph W F) (g : V -> W) (h : E -> F) (v : V) (n k : Nat)
+  : IsGraph(G) -> IsIsomorphism(G, H, g, h) -> HasCard(edges(G), n) -> v in verts(G)
+    -> HasDegree(G, v, k) -> HasDegree(H, g(v), k) := by
+  intro hg
+  intro iso
+  intro he
+  intro hv
+  intro hk
+  have iso2 := iso
+  unfold IsIsomorphism at iso
+  obtain vs es j := iso
+  obtain hmap hinj hsurj := es
+  have ms : { e : E | Meets(G, e, v) } subset edges(G) := by
+    auto
+  have ls : { e : E | LoopAt(G, e, v) } subset edges(G) := by
+    auto
+  obtain a ha a_le := card_subset_exists ms he
+  obtain b hb b_le := card_subset_exists ls he
+  have total : k = a + b := by
+    apply degree_unique {G := G; v := v}
+    exact hk
+    exact degree_counts_edges ha hb
+  rewrite -> total
+  have meets_joins : forall e : E, Meets(G, e, v) -> exists w : V, Joins(G, e, v, w) := by
+    intro e
+    intro hm
+    unfold Meets at hm
+    cases hm.right with
+    | left one =>
+        exists snd(ends(G, e))
+        auto
+    | right two =>
+        exists fst(ends(G, e))
+        auto
+  have joins_meets : forall (f : F) (w u : W), Joins(H, f, w, u) -> Meets(H, f, w) := by
+    auto
+  apply degree_counts_edges
+  apply card_of_bijection {f := h; S := { e : E | Meets(G, e, v) }}
+  exact ha
+  unfold MapsTo
+  intro e
+  intro hm
+  obtain w hw := meets_joins e hm
+  have moved := j e v w hw
+  exact joins_meets h(e) g(v) g(w) moved
+  auto
+  unfold SurjectiveOn
+  intro f
+  intro hf
+  have hf2 : Meets(H, f, g(v)) := by
+    exact hf
+  obtain e e_in same := hsurj f hf2.left
+  exists e
+  split
+  have there : Joins(G, e, fst(ends(G, e)), snd(ends(G, e))) := by
+    auto
+  have moved := j e fst(ends(G, e)) snd(ends(G, e)) there
+  have ends_in := joins_vertices hg there
+  have either : g(fst(ends(G, e))) = g(v) \/ g(snd(ends(G, e))) = g(v) := by
+    rewrite <- same at hf2
+    exact meets_is_end moved hf2
+  have vs_inj := vs.right.left
+  show Meets(G, e, v)
+  cases either with
+  | left one =>
+      have at_v : fst(ends(G, e)) = v := by
+        apply vs_inj fst(ends(G, e)) v
+        exact ends_in.left
+        exact hv
+        exact one
+      auto
+  | right two =>
+      have at_v : snd(ends(G, e)) = v := by
+        apply vs_inj snd(ends(G, e)) v
+        exact ends_in.right
+        exact hv
+        exact two
+      auto
+  exact same
+  apply card_of_bijection {f := h; S := { e : E | LoopAt(G, e, v) }}
+  exact hb
+  auto
+  auto
+  unfold SurjectiveOn
+  intro f
+  intro hf
+  have hf2 : Joins(H, f, g(v), g(v)) := by
+    exact hf
+  obtain e e_in same := hsurj f hf2.left
+  exists e
+  split
+  rewrite <- same at hf2
+  show Joins(G, e, v, v)
+  exact iso_joins_back hg iso2 e_in hv hv hf2
+  exact same

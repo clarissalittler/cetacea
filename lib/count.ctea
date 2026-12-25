@@ -1,0 +1,454 @@
+mode constructive
+
+import card.ctea
+
+-- Counting, part one: adding up over a list, and the sizes of sets that
+-- are built from other sets. The graph library counts with these.
+
+-- The sum of `f(x)` over the elements `x` of a list.
+defrec sumList (A : Type) (f : A -> Nat) (l : List A) : Nat on l
+| nil => 0
+| cons h t => f(h) + sumList(f, t)
+
+theorem sum_congr (A : Type) (f g : A -> Nat) (l : List A)
+  : (forall x : A, elem(x, l) -> f(x) = g(x)) -> sumList(f, l) = sumList(g, l) := by
+  induction l with
+  | nil =>
+      intro h
+      refl
+  | cons a t ih =>
+      intro h
+      simp
+      have e : f(a) = g(a) := by
+        auto
+      have r : sumList(f, t) = sumList(g, t) := by
+        auto
+      arith
+
+theorem sum_add (A : Type) (f g : A -> Nat) (l : List A)
+  : sumList(fun x : A => f(x) + g(x), l) = sumList(f, l) + sumList(g, l) := by
+  induction l with
+  | nil =>
+      refl
+  | cons a t ih =>
+      simp
+      arith
+
+theorem sum_const (A : Type) (c : Nat) (l : List A)
+  : sumList(fun x : A => c, l) = c * length(l) := by
+  induction l with
+  | nil =>
+      arith
+  | cons a t ih =>
+      simp
+      arith
+
+theorem sum_scale (A : Type) (c : Nat) (f : A -> Nat) (l : List A)
+  : sumList(fun x : A => c * f(x), l) = c * sumList(f, l) := by
+  induction l with
+  | nil =>
+      arith
+  | cons a t ih =>
+      simp
+      arith
+
+theorem sum_le (A : Type) (f g : A -> Nat) (l : List A)
+  : (forall x : A, elem(x, l) -> f(x) <= g(x)) -> sumList(f, l) <= sumList(g, l) := by
+  induction l with
+  | nil =>
+      intro h
+      arith
+  | cons a t ih =>
+      intro h
+      simp
+      have e : f(a) <= g(a) := by
+        auto
+      have r : sumList(f, t) <= sumList(g, t) := by
+        auto
+      arith
+
+theorem sum_append (A : Type) (f : A -> Nat) (l r : List A)
+  : sumList(f, append(l, r)) = sumList(f, l) + sumList(f, r) := by
+  induction l with
+  | nil =>
+      refl
+  | cons a t ih =>
+      simp
+      arith
+
+-- Sets with the same elements have the same size.
+theorem card_congr (A : Type) (S T : Set A) (n : Nat)
+  : (forall x : A, x in S <-> x in T) -> HasCard(S, n) -> HasCard(T, n) := by
+  intro h
+  intro hs
+  have e : S = T := by
+    apply set_ext
+    exact h
+  rewrite <- e
+  exact hs
+
+theorem card_of_no_elements (A : Type) (S : Set A)
+  : (forall x : A, not (x in S)) -> HasCard(S, 0) := by
+  intro h
+  apply card_congr {S := empty(A)}
+  auto
+  exact card_empty
+
+theorem card_zero (A : Type) (S : Set A) (x : A) : HasCard(S, 0) -> not (x in S) := by
+  intro h
+  intro hx
+  have one : HasCard(singleton(x), 1) := card_singleton
+  have small : 1 <= 0 := by
+    apply card_subset_le {S := singleton(x); T := S}
+    auto
+    exact one
+    exact h
+  arith
+
+theorem card_zero_empty (A : Type) (S : Set A) : HasCard(S, 0) -> S = empty(A) := by
+  intro h
+  have none : forall x : A, not (x in S) := by
+    intro x
+    exact card_zero h
+  apply set_ext
+  intro x
+  auto
+
+-- Adding one new element adds one to the size.
+theorem card_insert (A : Type) (S : Set A) (a : A) (n : Nat)
+  : not (a in S) -> HasCard(S, n) -> HasCard(union(singleton(a), S), n + 1) := by
+  intro ha
+  intro hs
+  have h : HasCard(union(singleton(a), S), 1 + n) := by
+    apply card_union_disjoint
+    exact card_singleton
+    exact hs
+    auto
+  have e : 1 + n = n + 1 := by
+    arith
+  rewrite <- e
+  exact h
+
+-- A list without repeats, split around one of its elements.
+theorem nodup_split (A : Type) (a : A) (p q : List A)
+  : Nodup(append(p, cons(a, q))) -> Nodup(append(p, q)) /\ not elem(a, append(p, q)) := by
+  induction p with
+  | nil =>
+      auto
+  | cons h t ih =>
+      simp
+      intro hn
+      have both : Nodup(append(t, q)) /\ not elem(a, append(t, q)) := by
+        auto
+      auto [elem_append]
+
+-- Taking one element out leaves one fewer.
+theorem card_remove (A : Type) (S : Set A) (a : A) (n : Nat)
+  : a in S -> HasCard(S, n) -> exists m : Nat, n = m + 1 /\ HasCard(diff(S, singleton(a)), m) := by
+  intro ha
+  intro hs
+  unfold HasCard at hs
+  obtain l nd en len := hs
+  unfold Enumerates at en
+  have inl : elem(a, l) := by
+    auto
+  obtain p q e := elem_split inl
+  exists length(append(p, q))
+  split
+  rewrite <- len
+  rewrite -> e
+  rewrite -> length_append_cons
+  arith
+  have both : Nodup(append(p, q)) /\ not elem(a, append(p, q)) := by
+    apply nodup_split
+    rewrite <- e
+    exact nd
+  unfold HasCard
+  exists append(p, q)
+  split
+  exact both.left
+  split
+  unfold Enumerates
+  intro x
+  split
+  intro hx
+  have cases_x : x = a \/ elem(x, append(p, q)) := by
+    apply elem_append_cons
+    rewrite <- e
+    auto
+  auto
+  intro hx
+  have xl : elem(x, l) := by
+    rewrite -> e
+    auto [elem_append]
+  auto
+  refl
+
+-- Sizes add up over pieces. If every element of `S` is sent by `f` to
+-- something in the list `l`, and the elements sent to `y` number `c(y)`,
+-- then `S` has as many elements as the `c(y)` add up to. This is the
+-- general form of counting something in two ways.
+theorem card_fibers_list (A B : Type) (f : A -> B) (c : B -> Nat) (S : Set A) (l : List B)
+  : Nodup(l) -> (forall y : B, elem(y, l) -> HasCard({ x : A | x in S /\ f(x) = y }, c(y)))
+    -> HasCard({ x : A | x in S /\ elem(f(x), l) }, sumList(c, l)) := by
+  induction l with
+  | nil =>
+      intro nd
+      intro h
+      have none : HasCard({ x : A | x in S /\ elem(f(x), nil) }, 0) := by
+        apply card_of_no_elements
+        auto
+      exact none
+  | cons y t ih =>
+      intro nd
+      intro h
+      simp at nd
+      apply card_congr {S := union({ x : A | x in S /\ f(x) = y }, { x : A | x in S /\ elem(f(x), t) })}
+      auto
+      show HasCard(union({ x : A | x in S /\ f(x) = y }, { x : A | x in S /\ elem(f(x), t) }), c(y) + sumList(c, t))
+      apply card_union_disjoint
+      apply h y
+      auto
+      apply ih
+      exact nd.right
+      auto
+      auto
+
+theorem card_fibers (A B : Type) (f : A -> B) (c : B -> Nat) (S : Set A) (n : Nat) (l : List B)
+  : Nodup(l) -> (forall x : A, x in S -> elem(f(x), l))
+    -> (forall y : B, elem(y, l) -> HasCard({ x : A | x in S /\ f(x) = y }, c(y)))
+    -> HasCard(S, n) -> n = sumList(c, l) := by
+  intro nd
+  intro hf
+  intro hc
+  intro hs
+  apply card_unique {S := S}
+  exact hs
+  apply card_congr {S := { x : A | x in S /\ elem(f(x), l) }}
+  auto
+  apply card_fibers_list
+  exact nd
+  exact hc
+
+-- The product rule: choosing from `S` and then from `T`.
+theorem card_prod (A B : Type) (S : Set A) (T : Set B) (n m : Nat)
+  : HasCard(S, n) -> HasCard(T, m) -> HasCard(prod(S, T), n * m) := by
+  intro hs
+  intro ht
+  unfold HasCard at hs
+  obtain l nd en len := hs
+  unfold Enumerates at en
+  have h : HasCard({ p : Prod A B | p in prod(S, T) /\ elem(fst(p), l) }, sumList(fun x : A => m, l)) := by
+    apply card_fibers_list
+    exact nd
+    intro x
+    intro hx
+    apply card_of_bijection {f := fun y : B => pair(x, y); S := T}
+    exact ht
+    unfold MapsTo
+    auto
+    unfold InjectiveOn
+    auto
+    unfold SurjectiveOn
+    auto
+  rewrite -> sum_const at h
+  have e : m * length(l) = n * m := by
+    rewrite -> len
+    arith
+  rewrite <- e
+  apply card_congr {S := { p : Prod A B | p in prod(S, T) /\ elem(fst(p), l) }}
+  auto
+  exact h
+
+mode classical
+
+-- Every part of a finite set is finite. Deciding, for each element of
+-- the whole, whether it belongs to the part is a classical step.
+theorem card_within_list (A : Type) (l : List A)
+  : forall S : Set A, (forall x : A, x in S -> elem(x, l)) -> exists n : Nat, HasCard(S, n) := by
+  induction l with
+  | nil =>
+      intro S
+      intro h
+      exists 0
+      apply card_of_no_elements
+      auto
+  | cons a t ih =>
+      intro S
+      intro h
+      have rest : exists n : Nat, HasCard(diff(S, singleton(a)), n) := by
+        apply ih
+        auto
+      obtain n hn := rest
+      by_cases ha : a in S
+      exists n + 1
+      apply card_congr {S := union(singleton(a), diff(S, singleton(a)))}
+      intro x
+      by_cases hx : x = a
+      auto
+      auto
+      apply card_insert
+      auto
+      exact hn
+      exists n
+      apply card_congr {S := diff(S, singleton(a))}
+      auto
+      exact hn
+
+theorem card_subset_exists (A : Type) (S T : Set A) (m : Nat)
+  : S subset T -> HasCard(T, m) -> exists n : Nat, HasCard(S, n) /\ n <= m := by
+  intro hst
+  intro ht
+  have some : exists n : Nat, HasCard(S, n) := by
+    unfold HasCard at ht
+    obtain l nd en len := ht
+    unfold Enumerates at en
+    apply card_within_list {l := l}
+    auto
+  obtain n hn := some
+  exists n
+  split
+  exact hn
+  exact card_subset_le hst hn ht
+
+-- What is left after taking a part away.
+theorem card_diff (A : Type) (S T : Set A) (n m : Nat)
+  : S subset T -> HasCard(S, n) -> HasCard(T, m) -> HasCard(diff(T, S), m - n) := by
+  intro hst
+  intro hs
+  intro ht
+  have some : exists k : Nat, HasCard(diff(T, S), k) /\ k <= m := by
+    apply card_subset_exists
+    auto
+    exact ht
+  obtain k hk small := some
+  have whole : HasCard(T, n + k) := by
+    apply card_congr {S := union(S, diff(T, S))}
+    intro x
+    by_cases hx : x in S
+    auto
+    auto
+    apply card_union_disjoint
+    exact hs
+    exact hk
+    auto
+  have e : m = n + k := card_unique ht whole
+  have r : k = m - n := by
+    arith
+  rewrite <- r
+  exact hk
+
+-- Inclusion and exclusion: the common part is counted twice.
+theorem card_union (A : Type) (S T : Set A) (n m k : Nat)
+  : HasCard(S, n) -> HasCard(T, m) -> HasCard(inter(S, T), k)
+    -> HasCard(union(S, T), (n + m) - k) := by
+  intro hs
+  intro ht
+  intro hk
+  have rest : HasCard(diff(T, inter(S, T)), m - k) := by
+    apply card_diff
+    auto
+    exact hk
+    exact ht
+  have small : k <= m := by
+    apply card_subset_le {S := inter(S, T); T := T}
+    auto
+    exact hk
+    exact ht
+  have e : (n + m) - k = n + (m - k) := by
+    arith
+  rewrite -> e
+  apply card_congr {S := union(S, diff(T, inter(S, T)))}
+  intro x
+  by_cases hx : x in S
+  auto
+  auto
+  apply card_union_disjoint
+  exact hs
+  exact rest
+  auto
+
+-- A set of size at least one has an element.
+theorem card_has_element (A : Type) (S : Set A) (n : Nat)
+  : HasCard(S, n + 1) -> exists x : A, x in S := by
+  intro h
+  unfold HasCard at h
+  obtain l nd en len := h
+  unfold Enumerates at en
+  cases l with
+  | nil =>
+      simp at len
+      contradiction
+  | cons a t =>
+      exists a
+      auto
+
+-- If at least `c` elements of `S` go to each member of the list `l`,
+-- then `S` has at least `c` times as many elements as `l`.
+theorem card_fibers_at_least (A B : Type) (f : A -> B) (c : Nat) (l : List B)
+  : forall (S : Set A) (n : Nat), Nodup(l)
+    -> (forall y : B, elem(y, l) -> exists k : Nat, HasCard({ x : A | x in S /\ f(x) = y }, k) /\ c <= k)
+    -> HasCard(S, n) -> c * length(l) <= n := by
+  induction l with
+  | nil =>
+      intro S
+      intro n
+      intro nd
+      intro h
+      intro hs
+      arith
+  | cons y t ih =>
+      intro S
+      intro n
+      intro nd
+      intro h
+      intro hs
+      simp at nd
+      have here : exists k : Nat, HasCard({ x : A | x in S /\ f(x) = y }, k) /\ c <= k := by
+        apply h y
+        auto
+      obtain k hk big := here
+      have part : HasCard(diff(S, { x : A | x in S /\ f(x) = y }), n - k) := by
+        apply card_diff
+        auto
+        exact hk
+        exact hs
+      have small : k <= n := by
+        apply card_subset_le {S := { x : A | x in S /\ f(x) = y }; T := S}
+        auto
+        exact hk
+        exact hs
+      have rest : c * length(t) <= n - k := by
+        apply ih diff(S, { x : A | x in S /\ f(x) = y })
+        exact nd.right
+        intro z
+        intro hz
+        have there : exists j : Nat, HasCard({ x : A | x in S /\ f(x) = z }, j) /\ c <= j := by
+          apply h z
+          auto
+        obtain j hj large := there
+        exists j
+        split
+        apply card_congr {S := { x : A | x in S /\ f(x) = z }}
+        auto
+        exact hj
+        exact large
+        exact part
+      simp
+      arith
+
+mode constructive
+
+-- To count a set given by a description, list it. When the elements
+-- come from types with finitely many values, `decide` can check the list.
+theorem card_by_list (A : Type) (S : Set A) (l : List A) (n : Nat)
+  : length(l) = n /\ Nodup(l) /\ (forall x : A, x in S <-> elem(x, l)) -> HasCard(S, n) := by
+  intro h
+  unfold HasCard
+  exists l
+  split
+  exact h.right.left
+  split
+  unfold Enumerates
+  exact h.right.right
+  exact h.left

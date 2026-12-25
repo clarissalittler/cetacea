@@ -1,0 +1,1066 @@
+mode constructive
+
+import count.ctea
+
+-- Graphs with named edges. A graph has a set of vertices, a set of
+-- edges, and an endpoint function that gives each edge its two ends.
+-- Two edges may join the same vertices, and an edge may join a vertex to
+-- itself. (`graph.ctea` has the lighter version, where a graph is only a
+-- relation between vertices.)
+
+data Graph (V : Type) (E : Type)
+| graph(Set V, Set E, E -> Prod V V)
+
+defrec verts (V E : Type) (G : Graph V E) : Set V
+| graph W S f => W
+
+defrec edges (V E : Type) (G : Graph V E) : Set E
+| graph W S f => S
+
+defrec ends (V E : Type) (G : Graph V E) (e : E) : Prod V V on G
+| graph W S f => f(e)
+
+-- Every edge has both ends among the vertices.
+def IsGraph (V E : Type) (G : Graph V E) : Prop
+  := forall e : E, e in edges(G) -> fst(ends(G, e)) in verts(G) /\ snd(ends(G, e)) in verts(G)
+
+-- The edge `e` joins `x` and `y`. The order of the two does not matter.
+def Joins (V E : Type) (G : Graph V E) (e : E) (x y : V) : Prop
+  := e in edges(G) /\ (ends(G, e) = (x, y) \/ ends(G, e) = (y, x))
+
+theorem joins_symm (V E : Type) (G : Graph V E) (e : E) (x y : V)
+  : Joins(G, e, x, y) -> Joins(G, e, y, x) := by
+  auto
+
+theorem joins_vertices (V E : Type) (G : Graph V E) (e : E) (x y : V)
+  : IsGraph(G) -> Joins(G, e, x, y) -> x in verts(G) /\ y in verts(G) := by
+  auto
+
+-- An edge joins only one pair.
+theorem joins_unique (V E : Type) (G : Graph V E) (e : E) (x y z : V)
+  : Joins(G, e, x, y) -> Joins(G, e, x, z) -> y = z := by
+  auto
+
+-- Walks. A walk from `x` is written as the list of its steps, and a step
+-- names the edge taken and the vertex it leads to: the walk
+-- `v1 e2 v2 e3 v3` is the list `[(e2, v2), (e3, v3)]`, starting at `v1`.
+defrec Walk (V E : Type) (G : Graph V E) (x : V) (p : List (Prod E V)) (y : V) : Prop on p
+| nil => x in verts(G) /\ x = y
+| cons s t => x in verts(G) /\ Joins(G, fst(s), x, snd(s)) /\ Walk(G, snd(s), t, y)
+
+-- The edges a walk uses, and the vertices it comes to after the first.
+defrec walkEdges (V E : Type) (p : List (Prod E V)) : List E
+| nil => nil
+| cons s t => cons(fst(s), walkEdges(t))
+
+defrec walkVertices (V E : Type) (p : List (Prod E V)) : List V
+| nil => nil
+| cons s t => cons(snd(s), walkVertices(t))
+
+-- A trail repeats no edge. A path repeats no vertex either.
+def Trail (V E : Type) (G : Graph V E) (x : V) (p : List (Prod E V)) (y : V) : Prop
+  := Walk(G, x, p, y) /\ Nodup(walkEdges(p))
+
+def Path (V E : Type) (G : Graph V E) (x : V) (p : List (Prod E V)) (y : V) : Prop
+  := Trail(G, x, p, y) /\ Nodup(cons(x, walkVertices(p)))
+
+-- A closed walk ends where it starts. A circuit is a closed walk with at
+-- least one edge that repeats no edge, and a simple circuit repeats no
+-- vertex except that the first is also the last.
+def ClosedWalk (V E : Type) (G : Graph V E) (x : V) (p : List (Prod E V)) : Prop
+  := Walk(G, x, p, x)
+
+def Circuit (V E : Type) (G : Graph V E) (x : V) (p : List (Prod E V)) : Prop
+  := Trail(G, x, p, x) /\ not (p = nil)
+
+def SimpleCircuit (V E : Type) (G : Graph V E) (x : V) (p : List (Prod E V)) : Prop
+  := Circuit(G, x, p) /\ Nodup(walkVertices(p))
+
+theorem walk_start (V E : Type) (G : Graph V E) (x y : V) (p : List (Prod E V))
+  : Walk(G, x, p, y) -> x in verts(G) := by
+  cases p with
+  | nil =>
+      auto
+  | cons s t =>
+      auto
+
+theorem walk_end (V E : Type) (G : Graph V E) (y : V) (p : List (Prod E V))
+  : forall x : V, Walk(G, x, p, y) -> y in verts(G) := by
+  induction p with
+  | nil =>
+      auto
+  | cons s t ih =>
+      auto
+
+theorem walk_append (V E : Type) (G : Graph V E) (y z : V) (p q : List (Prod E V))
+  : forall x : V, Walk(G, x, p, y) -> Walk(G, y, q, z) -> Walk(G, x, append(p, q), z) := by
+  induction p with
+  | nil =>
+      auto
+  | cons s t ih =>
+      auto
+
+theorem walk_edge (V E : Type) (G : Graph V E) (e : E) (x y : V)
+  : IsGraph(G) -> Joins(G, e, x, y) -> Walk(G, x, [(e, y)], y) := by
+  auto
+
+-- Reversing a walk. The steps back lead to the vertices the steps out
+-- came from, so the start is needed to say where they lead.
+defrec walkBack (V E : Type) (x : V) (p : List (Prod E V)) : List (Prod E V) on p
+| nil => nil
+| cons s t => append(walkBack(snd(s), t), [(fst(s), x)])
+
+theorem walk_back (V E : Type) (G : Graph V E) (y : V) (p : List (Prod E V))
+  : forall x : V, Walk(G, x, p, y) -> Walk(G, y, walkBack(x, p), x) := by
+  induction p with
+  | nil =>
+      auto
+  | cons s t ih =>
+      intro x
+      intro h
+      simp at h
+      simp
+      apply walk_append {y := snd(s)}
+      apply ih
+      exact h.right.right
+      have start : snd(s) in verts(G) := by
+        exact walk_start h.right.right
+      auto
+
+theorem walkEdges_append (V E : Type) (p q : List (Prod E V))
+  : walkEdges(append(p, q)) = append(walkEdges(p), walkEdges(q)) := by
+  induction p with
+  | nil =>
+      refl
+  | cons s t ih =>
+      auto
+
+theorem walkVertices_append (V E : Type) (p q : List (Prod E V))
+  : walkVertices(append(p, q)) = append(walkVertices(p), walkVertices(q)) := by
+  induction p with
+  | nil =>
+      refl
+  | cons s t ih =>
+      auto
+
+-- A walk along two lists of steps stops off somewhere in between.
+theorem walk_split (V E : Type) (G : Graph V E) (z : V) (p q : List (Prod E V))
+  : forall x : V, Walk(G, x, append(p, q), z) -> exists y : V, Walk(G, x, p, y) /\ Walk(G, y, q, z) := by
+  induction p with
+  | nil =>
+      intro x
+      intro h
+      exists x
+      have hx : x in verts(G) := walk_start h
+      auto
+  | cons s t ih =>
+      intro x
+      intro h
+      simp at h
+      obtain y first second := ih snd(s) h.right.right
+      exists y
+      auto
+
+-- Both ends of every edge of a walk are among the vertices it visits.
+theorem walk_visits (V E : Type) (G : Graph V E) (e : E) (u w y : V) (p : List (Prod E V))
+  : forall x : V, Walk(G, x, p, y) -> elem(e, walkEdges(p)) -> Joins(G, e, u, w)
+    -> elem(u, cons(x, walkVertices(p))) := by
+  induction p with
+  | nil =>
+      auto
+  | cons s t ih =>
+      intro x
+      intro h
+      intro he
+      intro hj
+      simp at h
+      simp at he
+      cases he with
+      | left now =>
+          auto
+      | right later =>
+          have u_in : elem(u, cons(snd(s), walkVertices(t))) := by
+            exact ih snd(s) h.right.right later hj
+          auto
+
+-- `y` can be reached from `x` when some walk leads there.
+def Reachable (V E : Type) (G : Graph V E) (x y : V) : Prop
+  := exists p : List (Prod E V), Walk(G, x, p, y)
+
+theorem reachable_refl (V E : Type) (G : Graph V E) (x : V)
+  : x in verts(G) -> Reachable(G, x, x) := by
+  intro h
+  unfold Reachable
+  exists []
+  auto
+
+theorem reachable_symm (V E : Type) (G : Graph V E) (x y : V)
+  : Reachable(G, x, y) -> Reachable(G, y, x) := by
+  intro h
+  unfold Reachable at h
+  obtain p hp := h
+  unfold Reachable
+  exists walkBack(x, p)
+  exact walk_back x hp
+
+theorem reachable_trans (V E : Type) (G : Graph V E) (x y z : V)
+  : Reachable(G, x, y) -> Reachable(G, y, z) -> Reachable(G, x, z) := by
+  intro h
+  intro g
+  unfold Reachable at h
+  unfold Reachable at g
+  obtain p hp := h
+  obtain q hq := g
+  unfold Reachable
+  exists append(p, q)
+  exact walk_append x hp hq
+
+theorem reachable_edge (V E : Type) (G : Graph V E) (e : E) (x y : V)
+  : IsGraph(G) -> Joins(G, e, x, y) -> Reachable(G, x, y) := by
+  intro hg
+  intro h
+  unfold Reachable
+  exists [(e, y)]
+  exact walk_edge hg h
+
+-- A graph is connected when every vertex can be reached from every
+-- other.
+def Connected (V E : Type) (G : Graph V E) : Prop
+  := forall x y : V, x in verts(G) -> y in verts(G) -> Reachable(G, x, y)
+
+-- A graph with no circuits, and one that is connected as well.
+def CircuitFree (V E : Type) (G : Graph V E) : Prop
+  := forall (x : V) (p : List (Prod E V)), not Circuit(G, x, p)
+
+def Tree (V E : Type) (G : Graph V E) : Prop := Connected(G) /\ CircuitFree(G)
+
+-- `H` is a subgraph of `G`: its vertices and edges are some of those of
+-- `G`, and its edges have the ends they have in `G`.
+def Subgraph (V E : Type) (H G : Graph V E) : Prop
+  := verts(H) subset verts(G) /\ edges(H) subset edges(G)
+    /\ (forall e : E, e in edges(H) -> ends(H, e) = ends(G, e))
+
+theorem subgraph_refl (V E : Type) (G : Graph V E) : Subgraph(G, G) := by
+  auto
+
+theorem subgraph_trans (V E : Type) (F G H : Graph V E)
+  : Subgraph(F, G) -> Subgraph(G, H) -> Subgraph(F, H) := by
+  intro h
+  intro g
+  unfold Subgraph at h
+  unfold Subgraph at g
+  unfold Subgraph
+  split
+  auto
+  split
+  auto
+  intro e
+  intro he
+  rewrite -> h.right.right e he
+  apply g.right.right
+  auto
+
+theorem joins_mono (V E : Type) (H G : Graph V E) (e : E) (x y : V)
+  : Subgraph(H, G) -> Joins(H, e, x, y) -> Joins(G, e, x, y) := by
+  auto
+
+theorem walk_mono (V E : Type) (H G : Graph V E) (y : V) (p : List (Prod E V))
+  : Subgraph(H, G) -> forall x : V, Walk(H, x, p, y) -> Walk(G, x, p, y) := by
+  intro hs
+  induction p with
+  | nil =>
+      auto
+  | cons s t ih =>
+      intro x
+      intro h
+      simp at h
+      simp
+      split
+      auto
+      split
+      exact joins_mono hs h.right.left
+      apply ih
+      exact h.right.right
+
+theorem reachable_mono (V E : Type) (H G : Graph V E) (x y : V)
+  : Subgraph(H, G) -> Reachable(H, x, y) -> Reachable(G, x, y) := by
+  intro hs
+  intro h
+  unfold Reachable at h
+  obtain p hp := h
+  unfold Reachable
+  exists p
+  exact walk_mono hs x hp
+
+theorem circuit_mono (V E : Type) (H G : Graph V E) (x : V) (p : List (Prod E V))
+  : Subgraph(H, G) -> Circuit(H, x, p) -> Circuit(G, x, p) := by
+  intro hs
+  intro h
+  unfold Circuit at h
+  unfold Trail at h
+  unfold Circuit
+  unfold Trail
+  split
+  split
+  exact walk_mono hs x h.left.left
+  exact h.left.right
+  exact h.right
+
+theorem circuit_free_mono (V E : Type) (H G : Graph V E)
+  : Subgraph(H, G) -> CircuitFree(G) -> CircuitFree(H) := by
+  intro hs
+  intro h
+  unfold CircuitFree
+  intro x
+  intro p
+  intro hc
+  exact h x p (circuit_mono hs hc)
+
+-- A spanning tree is a subgraph that is a tree and has every vertex.
+def SpanningTree (V E : Type) (T G : Graph V E) : Prop
+  := Subgraph(T, G) /\ verts(T) = verts(G) /\ Tree(T)
+
+-- Removing an edge. The vertices stay.
+def removeEdge (V E : Type) (G : Graph V E) (e : E) : Graph V E
+  := graph(verts(G), diff(edges(G), singleton(e)), ends(G))
+
+theorem remove_edge_subgraph (V E : Type) (G : Graph V E) (e : E)
+  : Subgraph(removeEdge(G, e), G) := by
+  auto
+
+theorem remove_edge_is_graph (V E : Type) (G : Graph V E) (e : E)
+  : IsGraph(G) -> IsGraph(removeEdge(G, e)) := by
+  auto
+
+theorem joins_remove (V E : Type) (G : Graph V E) (d e : E) (x y : V)
+  : not (d = e) -> Joins(G, d, x, y) -> Joins(removeEdge(G, e), d, x, y) := by
+  auto
+
+-- A walk that does not use an edge survives its removal.
+theorem walk_avoids (V E : Type) (G : Graph V E) (e : E) (y : V) (p : List (Prod E V))
+  : forall x : V, Walk(G, x, p, y) -> not elem(e, walkEdges(p)) -> Walk(removeEdge(G, e), x, p, y) := by
+  induction p with
+  | nil =>
+      auto
+  | cons s t ih =>
+      intro x
+      intro h
+      intro he
+      have other : not (fst(s) = e) := by
+        auto
+      have later : not elem(e, walkEdges(t)) := by
+        auto
+      simp at h
+      have rest : Walk(removeEdge(G, e), snd(s), t, y) := by
+        exact ih snd(s) h.right.right later
+      have step : Joins(removeEdge(G, e), fst(s), x, snd(s)) := by
+        apply joins_remove
+        exact other
+        exact h.right.left
+      show x in verts(G) /\ Joins(removeEdge(G, e), fst(s), x, snd(s)) /\ Walk(removeEdge(G, e), snd(s), t, y)
+      split
+      exact h.left
+      split
+      exact step
+      exact rest
+
+mode classical
+
+-- Taking the edge `e` out of a walk leaves a way across, unless the walk
+-- really needed `e` to get from one of its ends to the other.
+theorem walk_without_edge (V E : Type) (G : Graph V E) (e : E) (u v y : V) (p : List (Prod E V))
+  : IsGraph(G) -> Joins(G, e, u, v)
+    -> forall x : V, Walk(G, x, p, y)
+    -> Reachable(removeEdge(G, e), x, y)
+      \/ (Reachable(removeEdge(G, e), x, u) /\ Reachable(removeEdge(G, e), v, y))
+      \/ (Reachable(removeEdge(G, e), x, v) /\ Reachable(removeEdge(G, e), u, y)) := by
+  intro hg
+  intro he
+  have hg2 : IsGraph(removeEdge(G, e)) := remove_edge_is_graph hg
+  induction p with
+  | nil =>
+      intro x
+      intro h
+      simp at h
+      left
+      rewrite <- h.right
+      apply reachable_refl
+      exact h.left
+  | cons s t ih =>
+      intro x
+      intro h
+      simp at h
+      have rest := ih snd(s) h.right.right
+      have hu : u in verts(removeEdge(G, e)) := by
+        exact (joins_vertices hg he).left
+      have hv : v in verts(removeEdge(G, e)) := by
+        exact (joins_vertices hg he).right
+      have ru : Reachable(removeEdge(G, e), u, u) := reachable_refl hu
+      have rv : Reachable(removeEdge(G, e), v, v) := reachable_refl hv
+      by_cases same : fst(s) = e
+      have now : Joins(G, e, x, snd(s)) := by
+        rewrite <- same
+        exact h.right.left
+      have either : (x = u /\ snd(s) = v) \/ (x = v /\ snd(s) = u) := by
+        auto
+      cases either with
+      | left there =>
+          rewrite all -> there.right at rest
+          rewrite all -> there.left
+          cases rest with
+          | left r =>
+              right
+              left
+              split
+              exact ru
+              exact r
+          | right r =>
+              cases r with
+              | left r2 =>
+                  right
+                  left
+                  split
+                  exact ru
+                  exact r2.right
+              | right r2 =>
+                  left
+                  exact r2.right
+      | right back =>
+          rewrite all -> back.right at rest
+          rewrite all -> back.left
+          cases rest with
+          | left r =>
+              right
+              right
+              split
+              exact rv
+              exact r
+          | right r =>
+              cases r with
+              | left r2 =>
+                  left
+                  exact r2.right
+              | right r2 =>
+                  right
+                  right
+                  split
+                  exact rv
+                  exact r2.right
+      have step : Reachable(removeEdge(G, e), x, snd(s)) := by
+        apply reachable_edge {e := fst(s)}
+        exact hg2
+        apply joins_remove
+        exact same
+        exact h.right.left
+      cases rest with
+      | left r =>
+          left
+          exact reachable_trans step r
+      | right r =>
+          right
+          cases r with
+          | left r2 =>
+              left
+              split
+              exact reachable_trans step r2.left
+              exact r2.right
+          | right r2 =>
+              right
+              split
+              exact reachable_trans step r2.left
+              exact r2.right
+
+-- If the ends of `e` can still reach each other without it, then
+-- removing `e` changes nothing about what can be reached.
+theorem reachable_without_edge (V E : Type) (G : Graph V E) (e : E) (u v x y : V)
+  : IsGraph(G) -> Joins(G, e, u, v) -> Reachable(removeEdge(G, e), u, v)
+    -> Reachable(G, x, y) -> Reachable(removeEdge(G, e), x, y) := by
+  intro hg
+  intro he
+  intro huv
+  intro h
+  unfold Reachable at h
+  obtain p hp := h
+  have hvu : Reachable(removeEdge(G, e), v, u) := reachable_symm huv
+  cases walk_without_edge hg he x hp with
+  | left r =>
+      exact r
+  | right r =>
+      cases r with
+      | left r2 =>
+          exact reachable_trans (reachable_trans r2.left huv) r2.right
+      | right r2 =>
+          exact reachable_trans (reachable_trans r2.left hvu) r2.right
+
+-- An edge that a walk uses splits it into the steps before and after.
+theorem walk_edge_split (V E : Type) (e : E) (p : List (Prod E V))
+  : elem(e, walkEdges(p))
+    -> exists (a : List (Prod E V)) (s : Prod E V) (b : List (Prod E V)),
+      p = append(a, cons(s, b)) /\ fst(s) = e := by
+  induction p with
+  | nil =>
+      auto
+  | cons s t ih =>
+      intro h
+      simp at h
+      by_cases now : fst(s) = e
+      exists []
+      exists s
+      exists t
+      auto
+      have later : elem(e, walkEdges(t)) := by
+        auto
+      obtain a s2 b hp hs := ih later
+      exists cons(s, a)
+      exists s2
+      exists b
+      auto
+
+-- An edge of a circuit can be removed without disconnecting anything:
+-- the rest of the circuit goes around it.
+theorem circuit_goes_around (V E : Type) (G : Graph V E) (e : E) (u v x : V) (p : List (Prod E V))
+  : Circuit(G, x, p) -> elem(e, walkEdges(p)) -> Joins(G, e, u, v)
+    -> Reachable(removeEdge(G, e), u, v) := by
+  intro hc
+  intro he
+  intro hj
+  unfold Circuit at hc
+  unfold Trail at hc
+  obtain a s b hp hs := walk_edge_split he
+  have hw : Walk(G, x, append(a, cons(s, b)), x) := by
+    rewrite <- hp
+    exact hc.left.left
+  have hn : Nodup(append(walkEdges(a), cons(e, walkEdges(b)))) := by
+    have n := hc.left.right
+    rewrite -> hp at n
+    rewrite -> walkEdges_append at n
+    simp at n
+    rewrite -> hs at n
+    exact n
+  have apart := nodup_split hn
+  have not_a : not elem(e, walkEdges(a)) := by
+    auto [elem_append]
+  have not_b : not elem(e, walkEdges(b)) := by
+    auto [elem_append]
+  obtain y first second := walk_split x hw
+  simp at second
+  have w1 : Reachable(removeEdge(G, e), x, y) := by
+    unfold Reachable
+    exists a
+    exact walk_avoids x first not_a
+  have w2 : Reachable(removeEdge(G, e), snd(s), x) := by
+    unfold Reachable
+    exists b
+    exact walk_avoids snd(s) second.right.right not_b
+  have around : Reachable(removeEdge(G, e), snd(s), y) := reachable_trans w2 w1
+  have step : Joins(G, e, y, snd(s)) := by
+    rewrite <- hs
+    exact second.right.left
+  have either : (u = y /\ v = snd(s)) \/ (u = snd(s) /\ v = y) := by
+    auto
+  cases either with
+  | left h =>
+      rewrite -> h.left
+      rewrite -> h.right
+      exact reachable_symm around
+  | right h =>
+      rewrite -> h.left
+      rewrite -> h.right
+      exact around
+
+theorem remove_circuit_edge (V E : Type) (G : Graph V E) (e : E) (x : V) (p : List (Prod E V))
+  : IsGraph(G) -> Connected(G) -> Circuit(G, x, p) -> elem(e, walkEdges(p))
+    -> e in edges(G) -> Connected(removeEdge(G, e)) := by
+  intro hg
+  intro hc
+  intro circuit
+  intro he
+  intro hin
+  have hj : Joins(G, e, fst(ends(G, e)), snd(ends(G, e))) := by
+    auto
+  unfold Connected
+  intro y
+  intro z
+  intro hy
+  intro hz
+  apply reachable_without_edge {u := fst(ends(G, e)); v := snd(ends(G, e))}
+  exact hg
+  exact hj
+  exact circuit_goes_around circuit he hj
+  apply hc y z
+  exact hy
+  exact hz
+
+-- Any walk can be shortened to a path: cut out whatever happens between
+-- two visits to the same vertex.
+theorem path_suffix (V E : Type) (G : Graph V E) (x y : V) (p : List (Prod E V))
+  : forall z : V, Path(G, z, p, y) -> elem(x, cons(z, walkVertices(p)))
+    -> exists q : List (Prod E V), Path(G, x, q, y) := by
+  induction p with
+  | nil =>
+      intro z
+      intro h
+      intro hx
+      exists []
+      auto
+  | cons s t ih =>
+      intro z
+      intro h
+      intro hx
+      by_cases here : x = z
+      exists cons(s, t)
+      rewrite -> here
+      exact h
+      apply ih snd(s)
+      auto
+      auto
+
+theorem walk_to_path (V E : Type) (G : Graph V E) (y : V) (p : List (Prod E V))
+  : forall x : V, Walk(G, x, p, y) -> exists q : List (Prod E V), Path(G, x, q, y) := by
+  induction p with
+  | nil =>
+      intro x
+      intro h
+      exists []
+      auto
+  | cons s t ih =>
+      intro x
+      intro h
+      simp at h
+      obtain q hq := ih snd(s) h.right.right
+      by_cases seen : elem(x, cons(snd(s), walkVertices(q)))
+      exact path_suffix snd(s) hq seen
+      exists cons(s, q)
+      unfold Path at hq
+      unfold Trail at hq
+      have fresh : not elem(fst(s), walkEdges(q)) := by
+        intro used
+        apply seen
+        exact walk_visits snd(s) hq.left.left used h.right.left
+      auto
+
+theorem walk_edges_inside (V E : Type) (G : Graph V E) (e : E) (y : V) (p : List (Prod E V))
+  : forall x : V, Walk(G, x, p, y) -> elem(e, walkEdges(p)) -> e in edges(G) := by
+  induction p with
+  | nil =>
+      auto
+  | cons s t ih =>
+      auto
+
+-- Adding an edge between two vertices that already reach each other
+-- makes a circuit.
+theorem extra_edge_makes_circuit (V E : Type) (G : Graph V E) (e : E) (u v : V)
+  : IsGraph(G) -> Joins(G, e, u, v) -> Reachable(removeEdge(G, e), u, v)
+    -> exists (x : V) (p : List (Prod E V)), Circuit(G, x, p) := by
+  intro hg
+  intro he
+  intro h
+  unfold Reachable at h
+  obtain p hp := h
+  obtain q hq := walk_to_path u hp
+  unfold Path at hq
+  unfold Trail at hq
+  have inside : Walk(G, u, q, v) := by
+    apply walk_mono {H := removeEdge(G, e)}
+    exact remove_edge_subgraph
+    exact hq.left.left
+  have fresh : not elem(e, walkEdges(q)) := by
+    intro used
+    have still : e in edges(removeEdge(G, e)) := walk_edges_inside u hq.left.left used
+    auto
+  exists v
+  exists cons((e, u), q)
+  unfold Circuit
+  unfold Trail
+  have hv : v in verts(G) := by
+    exact (joins_vertices hg he).right
+  have back : Joins(G, e, v, u) := joins_symm he
+  split
+  split
+  show v in verts(G) /\ Joins(G, e, v, u) /\ Walk(G, u, q, v)
+  auto
+  auto
+  auto
+
+-- The pieces of a finite graph. Choose one vertex from each piece:
+-- every vertex reaches exactly one of the chosen ones. Each edge can
+-- merge at most two pieces, so there are at most as many vertices as
+-- chosen ones and edges together. If there is no circuit, no edge is
+-- wasted, and the two numbers are the same.
+def Representatives (V E : Type) (G : Graph V E) (R : List V) : Prop
+  := Nodup(R)
+    /\ (forall r : V, elem(r, R) -> r in verts(G))
+    /\ (forall x : V, x in verts(G) -> exists r : V, elem(r, R) /\ Reachable(G, x, r))
+    /\ (forall r s : V, elem(r, R) -> elem(s, R) -> Reachable(G, r, s) -> r = s)
+
+theorem walk_without_edges (V E : Type) (G : Graph V E) (x y : V) (p : List (Prod E V))
+  : (forall e : E, not (e in edges(G))) -> Walk(G, x, p, y) -> x = y := by
+  intro none
+  cases p with
+  | nil =>
+      auto
+  | cons s t =>
+      intro h
+      simp at h
+      exfalso
+      exact none fst(s) h.right.left.left
+
+theorem representatives_exist (V E : Type) (n : Nat)
+  : forall (G : Graph V E) (m : Nat), IsGraph(G) -> HasCard(edges(G), n) -> HasCard(verts(G), m)
+    -> exists R : List V, Representatives(G, R) /\ m <= length(R) + n
+      /\ (CircuitFree(G) -> m = length(R) + n) := by
+  induction n with
+  | zero =>
+      intro G
+      intro m
+      intro hg
+      intro he
+      intro hv
+      have none : forall e : E, not (e in edges(G)) := by
+        intro e
+        exact card_zero he
+      unfold HasCard at hv
+      obtain R nd en len := hv
+      unfold Enumerates at en
+      exists R
+      split
+      unfold Representatives
+      split
+      exact nd
+      split
+      auto
+      split
+      intro x
+      intro hx
+      exists x
+      split
+      auto
+      exact reachable_refl hx
+      intro r
+      intro s
+      intro hr
+      intro hs
+      intro h
+      unfold Reachable at h
+      obtain p hp := h
+      exact walk_without_edges none hp
+      arith
+  | succ j ih =>
+      intro G
+      intro m
+      intro hg
+      intro he
+      intro hv
+      have he1 : HasCard(edges(G), j + 1) := by
+        exact he
+      obtain e hin := card_has_element he1
+      obtain k hk smaller := card_remove hin he1
+      have kn : k = j := by
+        arith
+      have fewer : HasCard(edges(removeEdge(G, e)), j) := by
+        rewrite <- kn
+        exact smaller
+      have hg2 : IsGraph(removeEdge(G, e)) := remove_edge_is_graph hg
+      have hv2 : HasCard(verts(removeEdge(G, e)), m) := by
+        exact hv
+      obtain R hR big exactly := ih removeEdge(G, e) m hg2 fewer hv2
+      unfold Representatives at hR
+      obtain nd inside reach distinct := hR
+      have hj : Joins(G, e, fst(ends(G, e)), snd(ends(G, e))) := by
+        auto
+      have both_in := joins_vertices hg hj
+      obtain ru hru u_to := reach fst(ends(G, e)) both_in.left
+      obtain rv hrv v_to := reach snd(ends(G, e)) both_in.right
+      have sub : Subgraph(removeEdge(G, e), G) := remove_edge_subgraph
+      have free2 : CircuitFree(G) -> CircuitFree(removeEdge(G, e)) := by
+        intro free
+        exact circuit_free_mono sub free
+      by_cases same : ru = rv
+      have linked : Reachable(removeEdge(G, e), fst(ends(G, e)), snd(ends(G, e))) := by
+        apply reachable_trans {y := ru}
+        exact u_to
+        rewrite -> same
+        exact reachable_symm v_to
+      exists R
+      split
+      unfold Representatives
+      split
+      exact nd
+      split
+      exact inside
+      split
+      intro x
+      intro hx
+      obtain r hr x_to := reach x hx
+      exists r
+      split
+      exact hr
+      exact reachable_mono sub x_to
+      intro r
+      intro s
+      intro hr
+      intro hs
+      intro h
+      apply distinct r s hr hs
+      exact reachable_without_edge hg hj linked h
+      split
+      arith
+      intro free
+      exfalso
+      obtain x p circuit := extra_edge_makes_circuit hg hj linked
+      exact free x p circuit
+      obtain a b split_at := elem_split hrv
+      have parts : Nodup(append(a, b)) /\ not elem(rv, append(a, b)) := by
+        apply nodup_split
+        rewrite <- split_at
+        exact nd
+      have less : length(R) = length(append(a, b)) + 1 := by
+        rewrite -> split_at
+        rewrite -> length_append_cons
+        arith
+      have keeps : forall x : V, elem(x, R) <-> x = rv \/ elem(x, append(a, b)) := by
+        intro x
+        rewrite -> split_at
+        auto [elem_append]
+      have joined : Reachable(G, rv, ru) := by
+        apply reachable_trans {y := snd(ends(G, e))}
+        exact reachable_symm (reachable_mono sub v_to)
+        apply reachable_trans {y := fst(ends(G, e))}
+        apply reachable_symm
+        exact reachable_edge hg hj
+        exact reachable_mono sub u_to
+      exists append(a, b)
+      split
+      unfold Representatives
+      split
+      exact parts.left
+      split
+      auto
+      split
+      intro x
+      intro hx
+      obtain r hr x_to := reach x hx
+      by_cases is_rv : r = rv
+      exists ru
+      split
+      auto
+      apply reachable_trans {y := rv}
+      rewrite <- is_rv
+      exact reachable_mono sub x_to
+      exact joined
+      exists r
+      split
+      auto
+      exact reachable_mono sub x_to
+      intro r
+      intro s
+      intro hr
+      intro hs
+      intro h
+      have r_in : elem(r, R) := by
+        auto
+      have s_in : elem(s, R) := by
+        auto
+      unfold Reachable at h
+      obtain p hp := h
+      cases walk_without_edge hg hj r hp with
+      | left direct =>
+          exact distinct r s r_in s_in direct
+      | right through =>
+          cases through with
+          | left one =>
+              exfalso
+              have s_rv : s = rv := by
+                apply distinct s rv s_in hrv
+                exact reachable_trans (reachable_symm one.right) v_to
+              auto
+          | right two =>
+              exfalso
+              have r_rv : r = rv := by
+                apply distinct r rv r_in hrv
+                exact reachable_trans two.left v_to
+              auto
+      split
+      arith
+      intro free
+      have e2 : m = length(R) + j := by
+        apply exactly
+        exact free2 free
+      arith
+
+-- A connected graph has one piece.
+theorem connected_representatives (V E : Type) (G : Graph V E) (R : List V)
+  : Connected(G) -> Representatives(G, R) -> length(R) <= 1 := by
+  intro hc
+  intro hR
+  unfold Representatives at hR
+  obtain nd inside reach distinct := hR
+  cases R with
+  | nil =>
+      arith
+  | cons r t =>
+      cases t with
+      | nil =>
+          simp
+          arith
+      | cons s t2 =>
+          exfalso
+          have hr : r in verts(G) := by
+            apply inside r
+            auto
+          have hs : s in verts(G) := by
+            apply inside s
+            auto
+          have same : r = s := by
+            apply distinct r s
+            auto
+            auto
+            unfold Connected at hc
+            exact hc r s hr hs
+          simp at nd
+          auto
+
+-- A connected graph with `n` edges has at most `n + 1` vertices.
+theorem connected_vertices_le (V E : Type) (G : Graph V E) (m n : Nat)
+  : IsGraph(G) -> Connected(G) -> HasCard(verts(G), m) -> HasCard(edges(G), n)
+    -> m <= n + 1 := by
+  intro hg
+  intro hc
+  intro hv
+  intro he
+  obtain R hR big exactly := representatives_exist G m hg he hv
+  have one := connected_representatives hc hR
+  arith
+
+-- A tree with `m` vertices has `m - 1` edges.
+theorem tree_vertices (V E : Type) (G : Graph V E) (m n : Nat)
+  : IsGraph(G) -> Tree(G) -> 0 < m -> HasCard(verts(G), m) -> HasCard(edges(G), n)
+    -> m = n + 1 := by
+  intro hg
+  intro ht
+  intro some
+  intro hv
+  intro he
+  unfold Tree at ht
+  obtain hc free := ht
+  obtain R hR big exactly := representatives_exist G m hg he hv
+  have one := connected_representatives hc hR
+  have total := exactly free
+  by_cases bigger : 1 <= length(R)
+  arith
+  have none : R = [] := by
+    cases R with
+    | nil =>
+        refl
+    | cons a t =>
+        exfalso
+        apply bigger
+        simp
+        arith
+  exfalso
+  have at_least : exists k : Nat, m = k + 1 := by
+    exists m - 1
+    arith
+  obtain k hk := at_least
+  rewrite -> hk at hv
+  obtain x hx := card_has_element hv
+  unfold Representatives at hR
+  obtain nd inside reach distinct := hR
+  obtain r hr to_r := reach x hx
+  rewrite -> none at hr
+  simp at hr
+  contradiction
+
+theorem circuit_has_edge (V E : Type) (G : Graph V E) (x : V) (p : List (Prod E V))
+  : Circuit(G, x, p) -> exists e : E, elem(e, walkEdges(p)) /\ e in edges(G) := by
+  intro h
+  cases p with
+  | nil =>
+      auto
+  | cons s t =>
+      exists fst(s)
+      auto
+
+-- A connected graph with one edge fewer than vertices is a tree: a
+-- circuit would have an edge to spare.
+theorem connected_is_tree (V E : Type) (G : Graph V E) (n : Nat)
+  : IsGraph(G) -> Connected(G) -> HasCard(verts(G), n + 1) -> HasCard(edges(G), n)
+    -> Tree(G) := by
+  intro hg
+  intro hc
+  intro hv
+  intro he
+  unfold Tree
+  split
+  exact hc
+  intro x
+  intro p
+  intro circuit
+  obtain e used hin := circuit_has_edge circuit
+  obtain k hk fewer := card_remove hin he
+  have still : Connected(removeEdge(G, e)) := remove_circuit_edge hg hc circuit used hin
+  have few : n + 1 <= k + 1 := by
+    apply connected_vertices_le {G := removeEdge(G, e)}
+    exact remove_edge_is_graph hg
+    exact still
+    exact hv
+    exact fewer
+  arith
+
+-- Every finite connected graph has a spanning tree: as long as there is
+-- a circuit, take one of its edges away.
+theorem spanning_tree_exists (V E : Type) (n : Nat)
+  : forall G : Graph V E, IsGraph(G) -> Connected(G) -> HasCard(edges(G), n)
+    -> exists T : Graph V E, SpanningTree(T, G) := by
+  induction n with
+  | zero =>
+      intro G
+      intro hg
+      intro hc
+      intro he
+      exists G
+      unfold SpanningTree
+      split
+      exact subgraph_refl
+      split
+      auto
+      unfold Tree
+      split
+      exact hc
+      intro x
+      intro p
+      intro circuit
+      obtain e used hin := circuit_has_edge circuit
+      have none : not (e in edges(G)) := card_zero he
+      exact none hin
+  | succ j ih =>
+      intro G
+      intro hg
+      intro hc
+      intro he
+      by_cases free : CircuitFree(G)
+      exists G
+      auto [subgraph_refl]
+      have some : exists (x : V) (p : List (Prod E V)), Circuit(G, x, p) := by
+        by_contra none
+        apply free
+        auto
+      obtain x p circuit := some
+      obtain e used hin := circuit_has_edge circuit
+      obtain k hk fewer := card_remove hin he
+      have kn : k = j := by
+        arith
+      have still : Connected(removeEdge(G, e)) := remove_circuit_edge hg hc circuit used hin
+      have he2 : HasCard(edges(removeEdge(G, e)), j) := by
+        rewrite <- kn
+        exact fewer
+      have hg2 : IsGraph(removeEdge(G, e)) := remove_edge_is_graph hg
+      obtain T hT := ih removeEdge(G, e) hg2 still he2
+      exists T
+      unfold SpanningTree at hT
+      unfold SpanningTree
+      split
+      apply subgraph_trans
+      exact hT.left
+      exact remove_edge_subgraph
+      auto

@@ -58,6 +58,7 @@ pub enum BinOp {
     Add,
     Mul,
     Sub,
+    Div,
     Pow,
     Le,
     Lt,
@@ -76,6 +77,7 @@ impl BinOp {
             BinOp::Add => "+",
             BinOp::Mul => "*",
             BinOp::Sub => "-",
+            BinOp::Div => "/",
             BinOp::Pow => "^",
             BinOp::Le => "<=",
             BinOp::Lt => "<",
@@ -86,7 +88,7 @@ impl BinOp {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Expr {
     Var(Ident),
-    Num(u64, Span),
+    Num(u128, Span),
     True(Span),
     False(Span),
     /// `f(a, b)`.
@@ -96,6 +98,10 @@ pub enum Expr {
     Binder(BinderKind, Vec<Binder>, Box<Expr>, Span),
     Not(Box<Expr>, Span),
     Binary(BinOp, Box<Expr>, Box<Expr>, Span),
+    /// `-x`.
+    Neg(Box<Expr>, Span),
+    /// `(e : T)`.
+    Typed(Box<Expr>, TypeExpr, Span),
     /// `{a, b, c}`.
     SetLit(Vec<Expr>, Span),
     /// `{ x : T | P }`.
@@ -113,6 +119,8 @@ impl Expr {
             | Expr::TypeApp(_, _, span)
             | Expr::Binder(_, _, _, span)
             | Expr::Not(_, span)
+            | Expr::Neg(_, span)
+            | Expr::Typed(_, _, span)
             | Expr::Binary(_, _, _, span)
             | Expr::SetLit(_, span)
             | Expr::SetBuilder(_, _, _, span) => *span,
@@ -402,6 +410,11 @@ pub enum TacticKind {
     Trivial,
     /// Settle a statement with no unknowns by evaluating it.
     Decide,
+    /// Linear arithmetic over the hypotheses and any extra facts listed.
+    Arith(Vec<ProofExpr>),
+    /// A bounded search for a proof from the hypotheses and any lemmas
+    /// listed.
+    Auto(Vec<ProofExpr>),
     Assumption,
     Apply(ProofExpr),
     Split,

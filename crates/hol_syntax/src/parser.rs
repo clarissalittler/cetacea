@@ -778,6 +778,8 @@ fn parse_tactic_line(tokens: &[Token], span: Span) -> Result<TacticKind> {
         "apply" => TacticKind::Apply(p.parse_proof_expr()?),
         "trivial" => TacticKind::Trivial,
         "decide" => TacticKind::Decide,
+        "arith" => TacticKind::Arith(p.parse_proof_list()?),
+        "auto" => TacticKind::Auto(p.parse_proof_list()?),
         "assumption" => TacticKind::Assumption,
         "split" | "constructor" => TacticKind::Split,
         "left" => TacticKind::Left,
@@ -815,18 +817,7 @@ fn parse_tactic_line(tokens: &[Token], span: Span) -> Result<TacticKind> {
             TacticKind::Unfold(name, at)
         }
         "simp" => {
-            let mut rules = Vec::new();
-            if p.eat(&Tok::LBracket) {
-                if !p.at(&Tok::RBracket) {
-                    loop {
-                        rules.push(p.parse_proof_expr()?);
-                        if !p.eat(&Tok::Comma) {
-                            break;
-                        }
-                    }
-                }
-                p.expect(&Tok::RBracket)?;
-            }
+            let rules = p.parse_proof_list()?;
             let target = if p.eat_ident("at") {
                 if p.eat(&Tok::Star) {
                     SimpTarget::All
@@ -925,6 +916,8 @@ pub const TACTIC_NAMES: &[&str] = &[
     "apply",
     "trivial",
     "decide",
+    "arith",
+    "auto",
     "assumption",
     "split",
     "constructor",
@@ -1365,8 +1358,13 @@ impl<'a> Parser<'a> {
         let mut lhs = self.parse_pow()?;
         while let Some(token) = self.peek() {
             let operator = token.span;
+            let mut op = BinOp::Mul;
             let set = match token.tok {
                 Tok::Star => None,
+                Tok::Slash => {
+                    op = BinOp::Div;
+                    None
+                }
                 Tok::Cap => Some("inter"),
                 Tok::SetMinus => Some("diff"),
                 Tok::Times => Some("prod"),
@@ -1378,7 +1376,7 @@ impl<'a> Parser<'a> {
                 Some(name) => set_operation(Ident::new(name, operator), vec![lhs, rhs]),
                 None => {
                     let span = lhs.span().to(rhs.span());
-                    Expr::Binary(BinOp::Mul, Box::new(lhs), Box::new(rhs), span)
+                    Expr::Binary(op, Box::new(lhs), Box::new(rhs), span)
                 }
             };
         }
@@ -1387,6 +1385,14 @@ impl<'a> Parser<'a> {
 
     /// `a ^ n`, grouping to the right.
     fn parse_pow(&mut self) -> Result<Expr> {
+        // `-x ^ 2` is the negative of a power, as on paper.
+        if let Some(token) = self.peek().filter(|token| token.tok == Tok::Minus) {
+            let start = token.span;
+            self.pos += 1;
+            let inner = self.nested(|p| p.parse_pow())?;
+            let span = start.to(inner.span());
+            return Ok(Expr::Neg(Box::new(inner), span));
+        }
         let base = self.parse_app()?;
         if !self.eat(&Tok::Caret) {
             return Ok(base);
@@ -1444,6 +1450,17 @@ impl<'a> Parser<'a> {
             if !self.at(&Tok::LParen) {
                 break;
             }
+            // The same goes for `h f(x) (g y)`: once a term has its
+            // arguments, a parenthesis after a space starts anew.
+            if matches!(head, Expr::App(..)) {
+                let end = head.span();
+                if self
+                    .peek()
+                    .is_some_and(|t| t.span.line != end.end_line || t.span.col != end.end_col)
+                {
+                    break;
+                }
+            }
             self.pos += 1;
             let mut args = Vec::new();
             if !self.at(&Tok::RParen) {
@@ -1482,6 +1499,12 @@ impl<'a> Parser<'a> {
             Tok::Num(n) => Ok(Expr::Num(*n, token.span)),
             Tok::LParen => {
                 let mut parts = vec![self.parse_expr()?];
+                if self.eat(&Tok::Colon) {
+                    let ty = self.parse_type()?;
+                    let close = self.expect(&Tok::RParen)?;
+                    let inner = parts.pop().expect("one part");
+                    return Ok(Expr::Typed(Box::new(inner), ty, token.span.to(close)));
+                }
                 while self.eat(&Tok::Comma) {
                     parts.push(self.parse_expr()?);
                 }
@@ -1496,6 +1519,25 @@ impl<'a> Parser<'a> {
                 Ok(inner)
             }
             Tok::LBrace => self.parse_set(token.span),
+            Tok::LBracket => {
+                let mut elements = Vec::new();
+                if !self.at(&Tok::RBracket) {
+                    loop {
+                        elements.push(self.parse_expr()?);
+                        if !self.eat(&Tok::Comma) {
+                            break;
+                        }
+                    }
+                }
+                let close = self.expect(&Tok::RBracket)?;
+                // `[a, b]` is `cons(a, cons(b, nil))`.
+                let span = token.span.to(close);
+                let nil = Expr::Var(Ident::new("nil", span));
+                Ok(elements.into_iter().rev().fold(nil, |rest, first| {
+                    let cons = Expr::Var(Ident::new("cons", span));
+                    Expr::App(Box::new(cons), vec![first, rest], span)
+                }))
+            }
             other => err(token.span, format!("expected an expression, found {other}")),
         }
     }
@@ -1615,6 +1657,23 @@ impl<'a> Parser<'a> {
 
     // ---- proof expressions ----
 
+    /// An optional `[p, q, ...]` after `simp` or `arith`.
+    fn parse_proof_list(&mut self) -> Result<Vec<ProofExpr>> {
+        let mut proofs = Vec::new();
+        if self.eat(&Tok::LBracket) {
+            if !self.at(&Tok::RBracket) {
+                loop {
+                    proofs.push(self.parse_proof_expr()?);
+                    if !self.eat(&Tok::Comma) {
+                        break;
+                    }
+                }
+            }
+            self.expect(&Tok::RBracket)?;
+        }
+        Ok(proofs)
+    }
+
     pub fn parse_proof_expr(&mut self) -> Result<ProofExpr> {
         self.nested(Self::parse_proof_expr_level)
     }
@@ -1655,6 +1714,7 @@ impl<'a> Parser<'a> {
                     | Tok::Num(_)
                     | Tok::LParen
                     | Tok::LBrace
+                    | Tok::LBracket
                     | Tok::PowerSet
                     | Tok::BigCup
                     | Tok::BigCap
@@ -1687,7 +1747,7 @@ impl<'a> Parser<'a> {
                     split_projections(name, token.span)
                 }
             }
-            Tok::Num(_) | Tok::LBrace => ProofExpr::Term(self.parse_app()?),
+            Tok::Num(_) | Tok::LBrace | Tok::LBracket => ProofExpr::Term(self.parse_app()?),
             Tok::PowerSet | Tok::BigCup | Tok::BigCap => {
                 let name = Ident::new(prefix_operation(&token.tok).expect("a prefix"), token.span);
                 self.pos += 1;

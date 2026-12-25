@@ -1,0 +1,454 @@
+mode constructive
+
+import multigraph.ctea
+
+-- Degrees. Each edge has two ends, called `start` and `finish`, and the
+-- degree of a vertex counts the ends that sit at it. A loop has both of
+-- its ends at the same vertex, so it counts twice.
+
+data End
+| start
+| finish
+
+defrec endAt (V E : Type) (G : Graph V E) (e : E) (s : End) : V on s
+| start => fst(ends(G, e))
+| finish => snd(ends(G, e))
+
+def EndsAt (V E : Type) (G : Graph V E) (v : V) : Set (Prod E End)
+  := { h : Prod E End | fst(h) in edges(G) /\ endAt(G, fst(h), snd(h)) = v }
+
+def HasDegree (V E : Type) (G : Graph V E) (v : V) (k : Nat) : Prop
+  := HasCard(EndsAt(G, v), k)
+
+theorem degree_unique (V E : Type) (G : Graph V E) (v : V) (j k : Nat)
+  : HasDegree(G, v, j) -> HasDegree(G, v, k) -> j = k := by
+  unfold HasDegree
+  exact card_unique
+
+-- To find a degree, list the ends at the vertex. In a graph given by its
+-- edges, `decide` can check the list.
+theorem degree_by_list (V E : Type) (G : Graph V E) (v : V) (l : List (Prod E End)) (k : Nat)
+  : length(l) = k /\ Nodup(l) /\ (forall (e : E) (s : End), e in edges(G) /\ endAt(G, e, s) = v <-> elem((e, s), l))
+    -> HasDegree(G, v, k) := by
+  intro h
+  unfold HasDegree
+  unfold HasCard
+  exists l
+  split
+  exact h.right.left
+  split
+  unfold Enumerates
+  intro p
+  cases p with
+  | pair e s =>
+      exact h.right.right e s
+  exact h.left
+
+theorem card_ends : HasCard({ s : End | True }, 2) := by
+  unfold HasCard
+  exists [start, finish]
+  split
+  simp
+  auto
+  split
+  unfold Enumerates
+  intro s
+  cases s with
+  | start =>
+      auto
+  | finish =>
+      auto
+  refl
+
+-- The handshake theorem: the degrees add up to twice the number of edges.
+theorem handshake (V E : Type) (G : Graph V E) (l : List V) (deg : V -> Nat) (n : Nat)
+  : IsGraph(G) -> Nodup(l) -> (forall v : V, v in verts(G) -> elem(v, l))
+    -> (forall v : V, elem(v, l) -> HasDegree(G, v, deg(v)))
+    -> HasCard(edges(G), n) -> sumList(deg, l) = 2 * n := by
+  intro hg
+  intro nd
+  intro all
+  intro hd
+  intro he
+  have both_ends : HasCard({ h : Prod E End | fst(h) in edges(G) }, n * 2) := by
+    apply card_congr {S := prod(edges(G), { s : End | True })}
+    auto
+    apply card_prod
+    exact he
+    exact card_ends
+  have total : n * 2 = sumList(deg, l) := by
+    apply card_fibers {f := fun h : Prod E End => endAt(G, fst(h), snd(h)); S := { h : Prod E End | fst(h) in edges(G) }}
+    exact nd
+    intro h
+    intro hin
+    apply all
+    simp at hin
+    have there := hg fst(h) hin
+    cases h with
+    | pair e s =>
+        cases s with
+        | start =>
+            auto
+        | finish =>
+            auto
+    exact hd
+    exact both_ends
+  arith
+
+-- The total degree of a graph is even.
+theorem total_degree_even (V E : Type) (G : Graph V E) (l : List V) (deg : V -> Nat) (n : Nat)
+  : IsGraph(G) -> Nodup(l) -> (forall v : V, v in verts(G) -> elem(v, l))
+    -> (forall v : V, elem(v, l) -> HasDegree(G, v, deg(v)))
+    -> HasCard(edges(G), n) -> (exists k : Nat, sumList(deg, l) = 2 * k) := by
+  intro hg
+  intro nd
+  intro all
+  intro hd
+  intro he
+  exists n
+  exact handshake hg nd all hd he
+
+mode classical
+
+-- The same count by edges: those that meet the vertex, with the loops at
+-- it counted once more.
+def Meets (V E : Type) (G : Graph V E) (e : E) (v : V) : Prop
+  := e in edges(G) /\ (fst(ends(G, e)) = v \/ snd(ends(G, e)) = v)
+
+def LoopAt (V E : Type) (G : Graph V E) (e : E) (v : V) : Prop
+  := Joins(G, e, v, v)
+
+theorem degree_counts_edges (V E : Type) (G : Graph V E) (v : V) (a b : Nat)
+  : HasCard({ e : E | Meets(G, e, v) }, a) -> HasCard({ e : E | LoopAt(G, e, v) }, b)
+    -> HasDegree(G, v, a + b) := by
+  intro ha
+  intro hb
+  have ss : { e : E | e in edges(G) /\ fst(ends(G, e)) = v } subset { e : E | Meets(G, e, v) } := by
+    auto
+  have fs : { e : E | e in edges(G) /\ snd(ends(G, e)) = v } subset { e : E | Meets(G, e, v) } := by
+    auto
+  obtain s hs s_le := card_subset_exists ss ha
+  obtain f hf f_le := card_subset_exists fs ha
+  have hi : HasCard(inter({ e : E | e in edges(G) /\ fst(ends(G, e)) = v }, { e : E | e in edges(G) /\ snd(ends(G, e)) = v }), b) := by
+    apply card_congr {S := { e : E | LoopAt(G, e, v) }}
+    intro e
+    show Joins(G, e, v, v) <-> (e in edges(G) /\ fst(ends(G, e)) = v) /\ (e in edges(G) /\ snd(ends(G, e)) = v)
+    have parts : forall q : Prod V V, (q = (v, v) \/ q = (v, v)) <-> fst(q) = v /\ snd(q) = v := by
+      auto
+    unfold Joins
+    rewrite -> parts
+    auto
+    exact hb
+  have hu := card_union hs hf hi
+  have hu2 : HasCard({ e : E | Meets(G, e, v) }, (s + f) - b) := by
+    apply card_congr {S := union({ e : E | e in edges(G) /\ fst(ends(G, e)) = v }, { e : E | e in edges(G) /\ snd(ends(G, e)) = v })}
+    auto
+    exact hu
+  have count := card_unique ha hu2
+  have small : b <= s := by
+    apply card_subset_le {S := inter({ e : E | e in edges(G) /\ fst(ends(G, e)) = v }, { e : E | e in edges(G) /\ snd(ends(G, e)) = v }); T := { e : E | e in edges(G) /\ fst(ends(G, e)) = v }}
+    auto
+    exact hi
+    exact hs
+  have first : HasCard({ h : Prod E End | (fst(h) in edges(G) /\ fst(ends(G, fst(h))) = v) /\ snd(h) = start }, s) := by
+    apply card_of_bijection {f := fun e : E => (e, start); S := { e : E | e in edges(G) /\ fst(ends(G, e)) = v }}
+    exact hs
+    auto
+    auto
+    auto
+  have second : HasCard({ h : Prod E End | (fst(h) in edges(G) /\ snd(ends(G, fst(h))) = v) /\ snd(h) = finish }, f) := by
+    apply card_of_bijection {f := fun e : E => (e, finish); S := { e : E | e in edges(G) /\ snd(ends(G, e)) = v }}
+    exact hf
+    auto
+    auto
+    auto
+  have sum : HasCard(union({ h : Prod E End | (fst(h) in edges(G) /\ fst(ends(G, fst(h))) = v) /\ snd(h) = start }, { h : Prod E End | (fst(h) in edges(G) /\ snd(ends(G, fst(h))) = v) /\ snd(h) = finish }), s + f) := by
+    apply card_union_disjoint
+    exact first
+    exact second
+    auto
+  have same : s + f = a + b := by
+    arith
+  unfold HasDegree
+  rewrite <- same
+  apply card_congr {S := union({ h : Prod E End | (fst(h) in edges(G) /\ fst(ends(G, fst(h))) = v) /\ snd(h) = start }, { h : Prod E End | (fst(h) in edges(G) /\ snd(ends(G, fst(h))) = v) /\ snd(h) = finish })}
+  intro h
+  cases h with
+  | pair e t =>
+      cases t with
+      | start =>
+          auto
+      | finish =>
+          auto
+  exact sum
+
+-- In a finite graph every vertex has a degree.
+theorem all_ends (V E : Type) (G : Graph V E) (n : Nat)
+  : HasCard(edges(G), n) -> HasCard({ h : Prod E End | fst(h) in edges(G) }, n * 2) := by
+  intro he
+  apply card_congr {S := prod(edges(G), { s : End | True })}
+  auto
+  apply card_prod
+  exact he
+  exact card_ends
+
+theorem degree_exists (V E : Type) (G : Graph V E) (v : V) (n : Nat)
+  : HasCard(edges(G), n) -> exists k : Nat, HasDegree(G, v, k) := by
+  intro he
+  have hs : EndsAt(G, v) subset { h : Prod E End | fst(h) in edges(G) } := by
+    auto
+  obtain k hk small := card_subset_exists hs (all_ends he)
+  exists k
+  exact hk
+
+-- An edge at `v` puts an end at `v`.
+theorem edge_gives_end (V E : Type) (G : Graph V E) (e : E) (v w : V)
+  : Joins(G, e, v, w) -> exists h : Prod E End, h in EndsAt(G, v) := by
+  intro hj
+  unfold Joins at hj
+  cases hj.right with
+  | left one =>
+      exists (e, start)
+      auto
+  | right two =>
+      exists (e, finish)
+      auto
+
+-- In a connected graph with at least two vertices no degree is zero.
+theorem connected_degree_pos (V E : Type) (G : Graph V E) (v : V) (m k : Nat)
+  : Connected(G) -> v in verts(G) -> HasCard(verts(G), m) -> 2 <= m
+    -> HasDegree(G, v, k) -> 1 <= k := by
+  intro hc
+  intro hv
+  intro hm
+  intro two
+  intro hd
+  obtain j hj others := card_remove hv hm
+  have more : exists i : Nat, j = i + 1 := by
+    exists j - 1
+    arith
+  obtain i hi := more
+  rewrite -> hi at others
+  obtain w hw := card_has_element others
+  have hw2 : w in verts(G) := by
+    auto
+  have apart : not (w = v) := by
+    auto
+  unfold Connected at hc
+  have reach := hc v w hv hw2
+  unfold Reachable at reach
+  obtain p hp := reach
+  cases p with
+  | nil =>
+      auto
+  | cons s t =>
+      simp at hp
+      by_contra zero
+      have k0 : k = 0 := by
+        arith
+      unfold HasDegree at hd
+      rewrite -> k0 at hd
+      obtain h hin := edge_gives_end hp.right.left
+      have none : not (h in EndsAt(G, v)) := card_zero hd
+      exact none hin
+
+-- A tree with at least two vertices has a leaf. If every degree were two
+-- or more, there would be too many ends for the edges.
+theorem tree_has_leaf (V E : Type) (G : Graph V E) (m n : Nat)
+  : IsGraph(G) -> Tree(G) -> HasCard(verts(G), m) -> 2 <= m -> HasCard(edges(G), n)
+    -> exists v : V, v in verts(G) /\ HasDegree(G, v, 1) := by
+  intro hg
+  intro ht
+  intro hm
+  intro two
+  intro he
+  have some : 0 < m := by
+    arith
+  have count : m = n + 1 := tree_vertices hg ht some hm he
+  unfold Tree at ht
+  by_contra none
+  have hm2 := hm
+  unfold HasCard at hm2
+  obtain l nd en len := hm2
+  have all : HasCard({ h : Prod E End | fst(h) in edges(G) }, n * 2) := all_ends he
+  have big : 2 * length(l) <= n * 2 := by
+    apply card_fibers_at_least {f := fun h : Prod E End => endAt(G, fst(h), snd(h))} { h : Prod E End | fst(h) in edges(G) }
+    exact nd
+    intro v
+    intro hv
+    obtain k hk := degree_exists {v := v} he
+    exists k
+    split
+    exact hk
+    have hin : v in verts(G) := by
+      auto
+    have pos := connected_degree_pos ht.left hin hm two hk
+    have not_one : not (k = 1) := by
+      intro one
+      rewrite -> one at hk
+      auto
+    arith
+    exact all
+  arith
+
+-- Simple graphs have no loops and no two edges between the same
+-- vertices. A complete graph is a simple graph with an edge between
+-- every two vertices.
+def Simple (V E : Type) (G : Graph V E) : Prop
+  := (forall (e : E) (v : V), not Joins(G, e, v, v))
+    /\ (forall (d e : E) (x y : V), Joins(G, d, x, y) -> Joins(G, e, x, y) -> d = e)
+
+def Complete (V E : Type) (G : Graph V E) : Prop
+  := Simple(G) /\ (forall x y : V, x in verts(G) -> y in verts(G) -> not (x = y)
+    -> exists e : E, Joins(G, e, x, y))
+
+defrec otherEnd (V E : Type) (G : Graph V E) (e : E) (s : End) : V on s
+| start => snd(ends(G, e))
+| finish => fst(ends(G, e))
+
+theorem ends_join (V E : Type) (G : Graph V E) (e : E) (s : End)
+  : e in edges(G) -> Joins(G, e, endAt(G, e, s), otherEnd(G, e, s)) := by
+  cases s with
+  | start =>
+      auto
+  | finish =>
+      auto
+
+-- The two ends of an edge that is not a loop are different.
+theorem ends_differ (V E : Type) (G : Graph V E) (e : E) (s t : End)
+  : e in edges(G) -> (forall v : V, not Joins(G, e, v, v))
+    -> endAt(G, e, s) = endAt(G, e, t) -> s = t := by
+  intro he
+  intro no_loop
+  intro same
+  have loop : fst(ends(G, e)) = snd(ends(G, e)) -> False := by
+    intro both
+    apply no_loop fst(ends(G, e))
+    unfold Joins
+    split
+    exact he
+    left
+    auto
+  cases s with
+  | start =>
+      cases t with
+      | start =>
+          refl
+      | finish =>
+          exfalso
+          exact loop same
+  | finish =>
+      cases t with
+      | start =>
+          exfalso
+          apply loop
+          auto
+      | finish =>
+          refl
+
+-- The ordered pairs of different elements of a set.
+theorem card_distinct_pairs (A : Type) (S : Set A) (n : Nat)
+  : HasCard(S, n)
+    -> HasCard({ p : Prod A A | (fst(p) in S /\ snd(p) in S) /\ not (fst(p) = snd(p)) }, n * n - n) := by
+  intro hs
+  have diagonal : HasCard({ p : Prod A A | (fst(p) in S /\ snd(p) in S) /\ fst(p) = snd(p) }, n) := by
+    apply card_of_bijection {f := fun x : A => (x, x); S := S}
+    exact hs
+    auto
+    auto
+    auto
+  apply card_congr {S := diff(prod(S, S), { p : Prod A A | (fst(p) in S /\ snd(p) in S) /\ fst(p) = snd(p) })}
+  auto
+  apply card_diff
+  auto
+  exact diagonal
+  exact card_prod hs hs
+
+-- In a simple graph an edge read in one direction is known by the two
+-- vertices it leads between.
+theorem simple_ends_injective (V E : Type) (G : Graph V E)
+  : Simple(G) -> InjectiveOn(fun h : Prod E End => (endAt(G, fst(h), snd(h)), otherEnd(G, fst(h), snd(h))), { h : Prod E End | fst(h) in edges(G) }) := by
+  intro simple
+  unfold Simple at simple
+  obtain no_loop no_parallel := simple
+  unfold InjectiveOn
+  intro h
+  intro k
+  intro hin
+  intro kin
+  intro same
+  have one : Joins(G, fst(h), endAt(G, fst(h), snd(h)), otherEnd(G, fst(h), snd(h))) := ends_join hin
+  have two : Joins(G, fst(k), endAt(G, fst(k), snd(k)), otherEnd(G, fst(k), snd(k))) := ends_join kin
+  have parts : endAt(G, fst(h), snd(h)) = endAt(G, fst(k), snd(k)) /\ otherEnd(G, fst(h), snd(h)) = otherEnd(G, fst(k), snd(k)) := by
+    auto
+  rewrite <- parts.left at two
+  rewrite <- parts.right at two
+  have edge : fst(h) = fst(k) := no_parallel fst(h) fst(k) endAt(G, fst(h), snd(h)) otherEnd(G, fst(h), snd(h)) one two
+  have side : snd(h) = snd(k) := by
+    apply ends_differ {G := G; e := fst(h)}
+    exact hin
+    exact no_loop fst(h)
+    rewrite all -> parts.left
+    rewrite -> edge
+    refl
+  cases h with
+  | pair e s =>
+      cases k with
+      | pair d t =>
+          auto
+
+-- The complete graph on `n` vertices has `n(n - 1)/2` edges: each edge
+-- can be read in two directions, and that gives every ordered pair of
+-- different vertices once.
+theorem complete_edges (V E : Type) (G : Graph V E) (n m : Nat)
+  : IsGraph(G) -> Complete(G) -> HasCard(verts(G), n) -> HasCard(edges(G), m)
+    -> 2 * m = n * (n - 1) := by
+  intro hg
+  intro hc
+  intro hv
+  intro he
+  unfold Complete at hc
+  obtain simple full := hc
+  have simple2 := simple
+  unfold Simple at simple2
+  obtain no_loop no_parallel := simple2
+  have pairs : HasCard({ p : Prod V V | (fst(p) in verts(G) /\ snd(p) in verts(G)) /\ not (fst(p) = snd(p)) }, m * 2) := by
+    apply card_of_bijection {f := fun h : Prod E End => (endAt(G, fst(h), snd(h)), otherEnd(G, fst(h), snd(h))); S := { h : Prod E End | fst(h) in edges(G) }}
+    exact all_ends he
+    unfold MapsTo
+    intro h
+    intro hin
+    have hj : Joins(G, fst(h), endAt(G, fst(h), snd(h)), otherEnd(G, fst(h), snd(h))) := ends_join hin
+    split
+    exact joins_vertices hg hj
+    intro same
+    have same2 : endAt(G, fst(h), snd(h)) = otherEnd(G, fst(h), snd(h)) := by
+      exact same
+    rewrite <- same2 at hj
+    exact no_loop fst(h) endAt(G, fst(h), snd(h)) hj
+    exact simple_ends_injective simple
+    unfold SurjectiveOn
+    intro p
+    intro hp
+    have there : exists e : E, Joins(G, e, fst(p), snd(p)) := by
+      apply full fst(p) snd(p)
+      auto
+      auto
+      auto
+    obtain e he2 := there
+    cases he2.right with
+    | left one =>
+        exists (e, start)
+        auto
+    | right two =>
+        exists (e, finish)
+        auto
+  have count := card_unique pairs (card_distinct_pairs hv)
+  have square : n * (n - 1) = n * n - n := by
+    cases n with
+    | zero =>
+        refl
+    | succ k =>
+        simp
+        arith
+  arith

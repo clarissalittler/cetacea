@@ -13,3 +13,8 @@ members = [
     "crates/hol_cli",
 ]
 resolver = "2"
+
+# The checks run the checker over the whole library and book, so a little
+# optimization saves more time than it costs to compile.
+[profile.dev]
+opt-level = 1

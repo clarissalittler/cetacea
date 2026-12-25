@@ -364,6 +364,8 @@ impl<'a> Runner<'a> {
             TacticKind::Apply(expr) => self.apply(state, goal, expr, span),
             TacticKind::Trivial => self.trivial(state, goal, span),
             TacticKind::Decide => self.decide(state, goal, span),
+            TacticKind::Arith(extra) => self.arith(state, goal, extra, span),
+            TacticKind::Auto(lemmas) => self.auto(state, goal, lemmas, span),
             TacticKind::Assumption => self.assumption(state, goal, span),
             TacticKind::Split => self.split(state, goal, span),
             TacticKind::Left => self.left_right(state, goal, true, span),
@@ -767,9 +769,25 @@ impl<'a> Runner<'a> {
             let computed = self.computation();
             (&computed.0, &computed.1)
         };
+        let evaluated = plain
+            .evaluator
+            .as_ref()
+            .and_then(|e| e.evaluate(&goal.target));
+        if let Some(conv) = evaluated.as_ref().filter(|conv| rhs(conv).is_true()) {
+            let thm = crate::eval::proof_of(conv).map_err(kernel(span))?;
+            state.close(vec![], Box::new(move |_| Ok(thm.clone())));
+            return Ok(());
+        }
         let (mut subst, mut rules) = (initial.clone(), plain.clone());
         crate::decide::extend_rules(self.env, &mut subst, &mut rules);
-        let (conv, _) = normalize(&subst, &rules, &goal.target).map_err(kernel(span))?;
+        let conv = match evaluated.filter(|conv| rhs(conv).is_false()) {
+            Some(conv) => conv,
+            None => {
+                normalize(&subst, &rules, &goal.target)
+                    .map_err(kernel(span))?
+                    .0
+            }
+        };
         let evaluated = rhs(&conv);
         if evaluated.is_true() {
             let just: Justification = Box::new(move |_| eq_mp(&sym(&conv)?, &true_intro()));
@@ -819,6 +837,109 @@ impl<'a> Runner<'a> {
             diag = diag.note(reason);
         }
         Err(diag)
+    }
+
+    /// Linear arithmetic. See [`crate::arith`].
+    fn arith(
+        &mut self,
+        state: &mut ProofState,
+        goal: &Goal,
+        extra: &[ProofExpr],
+        span: Span,
+    ) -> Result<()> {
+        if self.env.computes_by_hand() {
+            return Err(Diagnostic::new(
+                span,
+                "`arith` is not available here: this section does arithmetic by hand".to_string(),
+            )
+            .note("rewrite with the lemmas for `+` and `*` instead"));
+        }
+        let mut given = Vec::new();
+        for (_, hyp) in &goal.hyps {
+            given.push(assume(hyp).map_err(kernel(span))?);
+        }
+        for expr in extra {
+            let mut ctx = self.ctx(goal);
+            let thm = ctx.elab_proof(expr)?;
+            given.push(ctx.finalize(&thm, expr.span(), "this fact")?);
+        }
+        let (subst, rules) = self.computation();
+        let Some(arith) = crate::arith::Arith::new(self.env, subst, rules) else {
+            return Err(Diagnostic::new(
+                span,
+                "`arith` needs the natural numbers".to_string(),
+            ));
+        };
+        let proved = arith.prove(&given, &goal.target).map_err(kernel(span))?;
+        if let Some(thm) = proved {
+            state.close(vec![], Box::new(move |_| Ok(thm.clone())));
+            return Ok(());
+        }
+        let mut diag = Diagnostic::new(
+            span,
+            format!(
+                "`arith` could not prove `{}` from the equations and inequalities in the context",
+                self.show(&goal.target)
+            ),
+        );
+        if goal.target.dest_eq().is_some() {
+            if let Some((a, b)) = arith.sides(&goal.target) {
+                if a != goal.target.dest_eq().expect("equation").0.clone() {
+                    diag = diag.note(format!(
+                        "after multiplying out and cancelling, it asks for `{} = {}`",
+                        self.show(&a),
+                        self.show(&b)
+                    ));
+                }
+            }
+        }
+        Err(diag.note(
+            "`arith` adds, subtracts and scales what it is given; a product of two unknowns is one more unknown to it, and it does not look inside `forall` or `exists`",
+        ))
+    }
+
+    /// Routine logic. See [`crate::auto`].
+    fn auto(
+        &mut self,
+        state: &mut ProofState,
+        goal: &Goal,
+        extra: &[ProofExpr],
+        span: Span,
+    ) -> Result<()> {
+        let mut given = Vec::new();
+        for (_, hyp) in &goal.hyps {
+            given.push(assume(hyp).map_err(kernel(span))?);
+        }
+        let mut lemmas = Vec::new();
+        for expr in extra {
+            let mut ctx = self.ctx(goal);
+            let thm = ctx.elab_proof(expr)?;
+            lemmas.push(ctx.subst.apply_thm(&thm).map_err(kernel(span))?);
+        }
+        let mut vars = goal.vars.clone();
+        vars.extend(
+            goal.hyps
+                .iter()
+                .map(|(_, t)| t)
+                .chain([&goal.target])
+                .flat_map(|t| t.free_vars())
+                .map(|(name, ty)| Term::free(name, ty)),
+        );
+        vars.sort();
+        vars.dedup();
+        let (subst, rules) = self.computation();
+        let mut search = crate::auto::Auto::new(self.env, subst, rules);
+        let proved = search
+            .prove(&vars, &given, &lemmas, &goal.target)
+            .map_err(kernel(span))?;
+        let Some(thm) = proved else {
+            return Err(Diagnostic::new(
+                span,
+                "`auto` did not find a proof; it takes routine steps only, so break the goal down or name the lemma it needs, as in `auto [lemma]`".to_string(),
+            ));
+        };
+        state.close(vec![], Box::new(move |_| Ok(thm.clone())));
+        Ok(())
     }
 
     fn assumption(&mut self, state: &mut ProofState, goal: &Goal, span: Span) -> Result<()> {
@@ -996,6 +1117,12 @@ impl<'a> Runner<'a> {
         };
         if let Some((a, b)) = concl.dest_or() {
             let ok_shape = arm_names == ["left", "right"] || arm_names == ["inl", "inr"];
+            if arm_names == ["right", "left"] || arm_names == ["inr", "inl"] {
+                return Err(Diagnostic::new(
+                    span,
+                    format!("put the `{}` case first", arm_names[1]),
+                ));
+            }
             if !ok_shape || arms.iter().any(|(_, b)| b.len() != 1) {
                 return Err(Diagnostic::new(
                     span,
@@ -1148,11 +1275,27 @@ impl<'a> Runner<'a> {
         let mut ctx = self.ctx(goal);
         let thm = ctx.elab_proof(proof)?;
         let thm = ctx.finalize(&thm, span, "the hypothesis")?;
-        if names.len() != 2 {
+        if names.len() < 2 {
             return Err(Diagnostic::new(span, "`obtain` names a witness and its property, or the two halves of a conjunction: `obtain x hx := h`".to_string()));
         }
+        // `obtain x y hx hy := h` keeps taking apart what the last name
+        // would have stood for.
+        let mut goal = goal.clone();
+        let mut thm = thm;
+        let mut names = names;
+        while names.len() > 2 {
+            let rest = Ident::new("_rest", names[1].span);
+            let pair = vec![names[0].clone(), rest];
+            let (subgoals, just) =
+                self.destructure(&goal, thm, &[("intro".to_string(), pair)], span)?;
+            state.close(subgoals, just);
+            goal = state.current().cloned().expect("goal");
+            let (_, last) = goal.hyps.pop().expect("the rest");
+            thm = assume(&last).map_err(kernel(span))?;
+            names = &names[1..];
+        }
         let (subgoals, just) =
-            self.destructure(goal, thm, &[("intro".to_string(), names.to_vec())], span)?;
+            self.destructure(&goal, thm, &[("intro".to_string(), names.to_vec())], span)?;
         state.close(subgoals, just);
         Ok(())
     }
@@ -1362,6 +1505,35 @@ impl<'a> Runner<'a> {
         };
         let (mut conv, mut count) =
             rewrite_occurrences(&mut ctx.subst, &rule, &subject, which, span)?;
+        // `n + 1` in the equation finds `succ(n)`, and the other way.
+        if conv.is_none() && !self.env.computes_by_hand() {
+            if let Some(successors) = self.successor_rules(&ctx.subst, &ctx.rules) {
+                let whole = ctx.subst.apply_thm(&equation).map_err(kernel(span))?;
+                let left = whole.concl().dest_eq().expect("an equation").0.clone();
+                let (left_conv, _) =
+                    normalize(&ctx.subst, &successors, &left).map_err(kernel(span))?;
+                let (subject_conv, _) =
+                    normalize(&ctx.subst, &successors, &subject).map_err(kernel(span))?;
+                let thm = sym(&left_conv)
+                    .and_then(|back| trans(&back, &whole))
+                    .map_err(kernel(span))?;
+                let respelled = Rule {
+                    lhs: rhs(&left_conv),
+                    thm,
+                    ..rule.clone()
+                };
+                if let (Some(inner), occurrences) = rewrite_occurrences(
+                    &mut ctx.subst,
+                    &respelled,
+                    &rhs(&subject_conv),
+                    which,
+                    span,
+                )? {
+                    count = occurrences;
+                    conv = Some(trans(&subject_conv, &inner).map_err(kernel(span))?);
+                }
+            }
+        }
         // The old checker searched the computed form of the goal; do the
         // same when the pattern does not occur literally.
         if conv.is_none() {
@@ -1453,6 +1625,28 @@ impl<'a> Runner<'a> {
     }
 
     /// Replaces the goal target (or a hypothesis) using `|- old = new`.
+    /// The one rule `n + 1 = succ(n)`.
+    fn successor_rules(&self, subst: &Subst, rules: &Rules) -> Option<Rules> {
+        let numbers = rules.numbers.as_ref()?;
+        let nat = Type::con("Nat", vec![]);
+        let n = Term::free("?successor_of", nat.clone());
+        let signature = self.env.theory().signature();
+        let constant = |name: &str, ty| Term::constant(signature, name, ty).ok();
+        let binary = Type::funs(&[nat.clone(), nat.clone()], nat);
+        let sum = Term::apps(&constant("add", binary)?, &[n, numbers.small(1).ok()?]).ok()?;
+        let (thm, _) = normalize(subst, rules, &sum).ok()?;
+        let rule = Rule {
+            name: "successor".to_string(),
+            lhs: sum,
+            thm,
+            permutes: false,
+        };
+        Some(Rules {
+            rules: vec![rule],
+            ..Rules::default()
+        })
+    }
+
     fn replace_with_conv(
         &mut self,
         state: &mut ProofState,

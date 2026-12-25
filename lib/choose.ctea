@@ -1,0 +1,1080 @@
+mode constructive
+
+import count.ctea
+
+-- Counting sequences and selections. Every result says that a set given
+-- by a description has a certain number of elements.
+
+-- Powers, factorials, permutations and combinations as numbers.
+defrec pow (a n : Nat) : Nat on n
+| zero => 1
+| succ k => pow(a, k) * a
+
+defrec fact (n : Nat) : Nat
+| zero => 1
+| succ k => (k + 1) * fact(k)
+
+-- `perm(n, k)` is `n * (n - 1) * ...` with `k` factors.
+defrec perm (n k : Nat) : Nat on k
+| zero => 1
+| succ j => n * perm(n - 1, j)
+
+-- `choose(n, k)` by Pascal's formula: one row of the triangle from the
+-- row above it.
+defrec firstRow (k : Nat) : Nat
+| zero => 1
+| succ j => 0
+
+defrec nextRow (row : Nat -> Nat) (k : Nat) : Nat on k
+| zero => 1
+| succ j => row(j) + row(succ(j))
+
+defrec choose (n k : Nat) : Nat on n
+| zero => firstRow(k)
+| succ m => nextRow(fun j : Nat => choose(m, j), k)
+
+theorem choose_zero (n : Nat) : choose(n, 0) = 1 := by
+  cases n with
+  | zero =>
+      refl
+  | succ m =>
+      refl
+
+theorem zero_choose_succ (k : Nat) : choose(0, k + 1) = 0 := by
+  refl
+
+theorem pascal (n k : Nat) : choose(n + 1, k + 1) = choose(n, k) + choose(n, k + 1) := by
+  refl
+
+theorem choose_beyond (n : Nat) : forall k : Nat, n < k -> choose(n, k) = 0 := by
+  induction n with
+  | zero =>
+      intro k
+      intro h
+      cases k with
+      | zero =>
+          arith
+      | succ j =>
+          refl
+  | succ m ih =>
+      intro k
+      intro h
+      cases k with
+      | zero =>
+          arith
+      | succ j =>
+          rewrite -> pascal
+          have one : choose(m, j) = 0 := by
+            apply ih j
+            arith
+          have two : choose(m, j + 1) = 0 := by
+            have far : m < j + 1 := by
+              arith
+            exact ih (j + 1) far
+          arith
+
+theorem choose_self (n : Nat) : choose(n, n) = 1 := by
+  induction n with
+  | zero =>
+      refl
+  | succ m ih =>
+      rewrite -> pascal
+      have two : choose(m, m + 1) = 0 := by
+        apply choose_beyond (m + 1)
+        arith
+      arith
+
+theorem choose_one (n : Nat) : choose(n, 1) = n := by
+  induction n with
+  | zero =>
+      refl
+  | succ m ih =>
+      have step : choose(m + 1, 0 + 1) = choose(m, 0) + choose(m, 0 + 1) := pascal
+      have first := choose_zero {n := m}
+      have again : choose(m, 0 + 1) = m := by
+        exact ih
+      show choose(m + 1, 0 + 1) = m + 1
+      arith
+
+theorem fact_pos (n : Nat) : 1 <= fact(n) := by
+  induction n with
+  | zero =>
+      arith
+  | succ k ih =>
+      show 1 <= (k + 1) * fact(k)
+      have more : 0 <= k * fact(k) := by
+        arith
+      arith
+
+-- `n!` over `k! (n - k)!`, without dividing. Here `n = k + m`.
+theorem choose_fact (k : Nat) : forall m : Nat, choose(k + m, k) * (fact(k) * fact(m)) = fact(k + m) := by
+  induction k with
+  | zero =>
+      intro m
+      have h := choose_zero {n := 0 + m}
+      rewrite -> h
+      have same : 0 + m = m := by
+        arith
+      rewrite -> same
+      show 1 * (1 * fact(m)) = fact(m)
+      arith
+  | succ j ihj =>
+      intro m
+      induction m with
+      | zero =>
+          have same : (j + 1) + 0 = j + 1 := by
+            arith
+          rewrite all -> same
+          rewrite -> choose_self
+          show 1 * (fact(j + 1) * 1) = fact(j + 1)
+          arith
+      | succ i ihm =>
+          have e1 : (j + 1) + (i + 1) = (j + (i + 1)) + 1 := by
+            arith
+          rewrite all -> e1
+          rewrite -> pascal
+          have a : choose(j + (i + 1), j) * (fact(j) * fact(i + 1)) = fact(j + (i + 1)) := ihj (i + 1)
+          have e2 : j + (i + 1) = (j + 1) + i := by
+            arith
+          have b : choose(j + (i + 1), j + 1) * (fact(j + 1) * fact(i)) = fact(j + (i + 1)) := by
+            rewrite all -> e2
+            exact ihm
+          have fj : fact(j + 1) = (j + 1) * fact(j) := by
+            refl
+          have fi : fact(i + 1) = (i + 1) * fact(i) := by
+            refl
+          have whole : fact((j + (i + 1)) + 1) = ((j + (i + 1)) + 1) * fact(j + (i + 1)) := by
+            refl
+          rewrite -> whole
+          have a2 : (j + 1) * (choose(j + (i + 1), j) * (fact(j) * fact(i + 1))) = (j + 1) * fact(j + (i + 1)) := by
+            rewrite -> a
+            refl
+          have b2 : (i + 1) * (choose(j + (i + 1), j + 1) * (fact(j + 1) * fact(i))) = (i + 1) * fact(j + (i + 1)) := by
+            rewrite -> b
+            refl
+          rewrite -> fj at b2
+          rewrite -> fi at a2
+          rewrite -> fj
+          rewrite -> fi
+          arith
+
+
+theorem mul_pos (a b : Nat) : 1 <= a -> 1 <= b -> 1 <= a * b := by
+  intro ha
+  intro hb
+  cases a with
+  | zero =>
+      arith
+  | succ k =>
+      cases b with
+      | zero =>
+          arith
+      | succ j =>
+          show 1 <= (k + 1) * (j + 1)
+          have more : 0 <= k * j := by
+            arith
+          arith
+
+theorem mul_right_cancel (c : Nat) : 1 <= c -> forall a b : Nat, a * c = b * c -> a = b := by
+  intro hc
+  have named : exists d : Nat, c = d + 1 := by
+    exists c - 1
+    arith
+  obtain d hd := named
+  rewrite all -> hd
+  intro a
+  induction a with
+  | zero =>
+      intro b
+      intro h
+      cases b with
+      | zero =>
+          refl
+      | succ j =>
+          have more : 0 <= j * d := by
+            arith
+          have h2 : 0 * (d + 1) = (j + 1) * (d + 1) := by
+            exact h
+          exfalso
+          arith
+  | succ i ih =>
+      intro b
+      intro h
+      cases b with
+      | zero =>
+          have more : 0 <= i * d := by
+            arith
+          have h2 : (i + 1) * (d + 1) = 0 * (d + 1) := by
+            exact h
+          exfalso
+          arith
+      | succ j =>
+          have h2 : (i + 1) * (d + 1) = (j + 1) * (d + 1) := by
+            exact h
+          have same : i = j := by
+            apply ih j
+            arith
+          rewrite -> same
+          refl
+
+theorem choose_symm (k m : Nat) : choose(k + m, k) = choose(k + m, m) := by
+  have a : choose(k + m, k) * (fact(k) * fact(m)) = fact(k + m) := choose_fact m
+  have b : choose(m + k, m) * (fact(m) * fact(k)) = fact(m + k) := choose_fact k
+  have turn : m + k = k + m := by
+    arith
+  rewrite all -> turn at b
+  have fk := fact_pos {n := k}
+  have fm := fact_pos {n := m}
+  apply mul_right_cancel {c := fact(k) * fact(m)}
+  exact mul_pos fk fm
+  arith
+
+-- The number of permutations, from factorials and from combinations.
+theorem perm_fact (k : Nat) : forall m : Nat, perm(k + m, k) * fact(m) = fact(k + m) := by
+  induction k with
+  | zero =>
+      intro m
+      have same : 0 + m = m := by
+        arith
+      rewrite all -> same
+      show 1 * fact(m) = fact(m)
+      arith
+  | succ j ih =>
+      intro m
+      have same : (j + 1) + m = (j + m) + 1 := by
+        arith
+      rewrite all -> same
+      have less : ((j + m) + 1) - 1 = j + m := by
+        arith
+      show (((j + m) + 1) * perm(((j + m) + 1) - 1, j)) * fact(m) = ((j + m) + 1) * fact(j + m)
+      rewrite -> less
+      rewrite <- ih m
+      arith
+
+theorem perm_choose (k m : Nat) : perm(k + m, k) = choose(k + m, k) * fact(k) := by
+  have p : perm(k + m, k) * fact(m) = fact(k + m) := perm_fact m
+  have c : choose(k + m, k) * (fact(k) * fact(m)) = fact(k + m) := choose_fact m
+  apply mul_right_cancel {c := fact(m)}
+  exact fact_pos
+  arith
+
+theorem perm_self (n : Nat) : perm(n, n) = fact(n) := by
+  have p : perm(n + 0, n) * fact(0) = fact(n + 0) := perm_fact 0
+  have same : n + 0 = n := by
+    arith
+  rewrite all -> same at p
+  have one : fact(0) = 1 := by
+    refl
+  rewrite -> one at p
+  arith
+
+-- Finite sums. `sumUpTo(f, n)` is `f(0) + f(1) + ... + f(n)`.
+defrec sumUpTo (f : Nat -> Nat) (n : Nat) : Nat on n
+| zero => f(0)
+| succ k => sumUpTo(f, k) + f(succ(k))
+
+theorem sumUpTo_congr (f g : Nat -> Nat) (n : Nat)
+  : (forall i : Nat, i <= n -> f(i) = g(i)) -> sumUpTo(f, n) = sumUpTo(g, n) := by
+  induction n with
+  | zero =>
+      intro h
+      simp
+      apply h 0
+      arith
+  | succ k ih =>
+      intro h
+      have rest : sumUpTo(f, k) = sumUpTo(g, k) := by
+        apply ih
+        intro i
+        intro hi
+        apply h i
+        arith
+      have last : f(succ(k)) = g(succ(k)) := by
+        apply h succ(k)
+        arith
+      show sumUpTo(f, k) + f(succ(k)) = sumUpTo(g, k) + g(succ(k))
+      rewrite -> rest
+      rewrite -> last
+      refl
+
+theorem sumUpTo_add (f g : Nat -> Nat) (n : Nat)
+  : sumUpTo(fun i : Nat => f(i) + g(i), n) = sumUpTo(f, n) + sumUpTo(g, n) := by
+  induction n with
+  | zero =>
+      refl
+  | succ k ih =>
+      show sumUpTo(fun i : Nat => f(i) + g(i), k) + (f(succ(k)) + g(succ(k))) = (sumUpTo(f, k) + f(succ(k))) + (sumUpTo(g, k) + g(succ(k)))
+      rewrite -> ih
+      arith
+
+theorem sumUpTo_scale (c : Nat) (f : Nat -> Nat) (n : Nat)
+  : sumUpTo(fun i : Nat => c * f(i), n) = c * sumUpTo(f, n) := by
+  induction n with
+  | zero =>
+      refl
+  | succ k ih =>
+      show sumUpTo(fun i : Nat => c * f(i), k) + c * f(succ(k)) = c * (sumUpTo(f, k) + f(succ(k)))
+      rewrite -> ih
+      arith
+
+theorem sumUpTo_const (c n : Nat) : sumUpTo(fun i : Nat => c, n) = (n + 1) * c := by
+  induction n with
+  | zero =>
+      show c = (0 + 1) * c
+      arith
+  | succ k ih =>
+      show sumUpTo(fun i : Nat => c, k) + c = (succ(k) + 1) * c
+      rewrite -> ih
+      arith
+
+-- Taking the first term off instead of the last.
+theorem sumUpTo_first (f : Nat -> Nat) (n : Nat)
+  : sumUpTo(f, n + 1) = f(0) + sumUpTo(fun i : Nat => f(succ(i)), n) := by
+  induction n with
+  | zero =>
+      refl
+  | succ k ih =>
+      have step : sumUpTo(f, succ(k) + 1) = sumUpTo(f, k + 1) + f(succ(succ(k))) := by
+        refl
+      have other : sumUpTo(fun i : Nat => f(succ(i)), succ(k)) = sumUpTo(fun i : Nat => f(succ(i)), k) + f(succ(succ(k))) := by
+        refl
+      rewrite -> step
+      rewrite -> other
+      arith
+
+theorem sum_first_numbers (n : Nat) : 2 * sumUpTo(fun i : Nat => i, n) = n * (n + 1) := by
+  induction n with
+  | zero =>
+      refl
+  | succ k ih =>
+      show 2 * (sumUpTo(fun i : Nat => i, k) + succ(k)) = succ(k) * (succ(k) + 1)
+      arith
+
+-- The binomial theorem.
+theorem binomial (a b n : Nat)
+  : (a + b) ^ n = sumUpTo(fun k : Nat => choose(n, k) * a ^ (n - k) * b ^ k, n) := by
+  induction n with
+  | zero =>
+      refl
+  | succ m ih =>
+      -- Multiply the sum for `m` by `a`, and put in a last term of zero.
+      have times_a : a * sumUpTo(fun k : Nat => choose(m, k) * a ^ (m - k) * b ^ k, m) = sumUpTo(fun k : Nat => choose(m, k) * a ^ ((m + 1) - k) * b ^ k, m) := by
+        rewrite <- sumUpTo_scale
+        apply sumUpTo_congr
+        intro k
+        intro hk
+        have power : (m + 1) - k = (m - k) + 1 := by
+          arith
+        rewrite -> power
+        show a * (choose(m, k) * a ^ (m - k) * b ^ k) = choose(m, k) * (a ^ (m - k) * a) * b ^ k
+        arith
+      have beyond : choose(m, m + 1) = 0 := by
+        apply choose_beyond (m + 1)
+        arith
+      have longer : sumUpTo(fun k : Nat => choose(m, k) * a ^ ((m + 1) - k) * b ^ k, m + 1) = sumUpTo(fun k : Nat => choose(m, k) * a ^ ((m + 1) - k) * b ^ k, m) := by
+        have step : sumUpTo(fun k : Nat => choose(m, k) * a ^ ((m + 1) - k) * b ^ k, m + 1) = sumUpTo(fun k : Nat => choose(m, k) * a ^ ((m + 1) - k) * b ^ k, m) + choose(m, m + 1) * a ^ ((m + 1) - (m + 1)) * b ^ (m + 1) := by
+          refl
+        rewrite -> step
+        rewrite -> beyond
+        arith
+      have peeled : sumUpTo(fun k : Nat => choose(m, k) * a ^ ((m + 1) - k) * b ^ k, m + 1) = choose(m, 0) * a ^ ((m + 1) - 0) * b ^ 0 + sumUpTo(fun k : Nat => choose(m, k + 1) * a ^ ((m + 1) - (k + 1)) * b ^ (k + 1), m) := sumUpTo_first
+      have times_b : b * sumUpTo(fun k : Nat => choose(m, k) * a ^ (m - k) * b ^ k, m) = sumUpTo(fun k : Nat => choose(m, k) * a ^ ((m + 1) - (k + 1)) * b ^ (k + 1), m) := by
+        rewrite <- sumUpTo_scale
+        apply sumUpTo_congr
+        intro k
+        intro hk
+        have power : (m + 1) - (k + 1) = m - k := by
+          arith
+        rewrite -> power
+        show b * (choose(m, k) * a ^ (m - k) * b ^ k) = choose(m, k) * a ^ (m - k) * (b ^ k * b)
+        arith
+      have whole : sumUpTo(fun k : Nat => choose(m + 1, k) * a ^ ((m + 1) - k) * b ^ k, m + 1) = choose(m + 1, 0) * a ^ ((m + 1) - 0) * b ^ 0 + sumUpTo(fun k : Nat => choose(m + 1, k + 1) * a ^ ((m + 1) - (k + 1)) * b ^ (k + 1), m) := sumUpTo_first
+      have by_pascal : sumUpTo(fun k : Nat => choose(m + 1, k + 1) * a ^ ((m + 1) - (k + 1)) * b ^ (k + 1), m) = sumUpTo(fun k : Nat => choose(m, k) * a ^ ((m + 1) - (k + 1)) * b ^ (k + 1), m) + sumUpTo(fun k : Nat => choose(m, k + 1) * a ^ ((m + 1) - (k + 1)) * b ^ (k + 1), m) := by
+        rewrite <- sumUpTo_add
+        apply sumUpTo_congr
+        intro k
+        intro hk
+        show choose(m + 1, k + 1) * a ^ ((m + 1) - (k + 1)) * b ^ (k + 1) = choose(m, k) * a ^ ((m + 1) - (k + 1)) * b ^ (k + 1) + choose(m, k + 1) * a ^ ((m + 1) - (k + 1)) * b ^ (k + 1)
+        rewrite -> pascal
+        arith
+      have c1 : choose(m + 1, 0) = 1 := choose_zero
+      have c2 : choose(m, 0) = 1 := choose_zero
+      rewrite -> c1 at whole
+      rewrite -> c2 at peeled
+      show (a + b) ^ m * (a + b) = sumUpTo(fun k : Nat => choose(m + 1, k) * a ^ ((m + 1) - k) * b ^ k, m + 1)
+      rewrite -> ih
+      rewrite -> whole
+      rewrite -> by_pascal
+      rewrite <- times_b
+      arith
+
+-- The subsets of a set with `n` elements number `2 ^ n`, by size.
+theorem row_sum (n : Nat) : sumUpTo(fun k : Nat => choose(n, k), n) = 2 ^ n := by
+  have h : (1 + 1) ^ n = sumUpTo(fun k : Nat => choose(n, k) * 1 ^ (n - k) * 1 ^ k, n) := binomial
+  have ones : forall k : Nat, 1 ^ k = 1 := by
+    intro k
+    induction k with
+    | zero =>
+        refl
+    | succ j ih =>
+        show 1 ^ j * 1 = 1
+        arith
+  have same : sumUpTo(fun k : Nat => choose(n, k) * 1 ^ (n - k) * 1 ^ k, n) = sumUpTo(fun k : Nat => choose(n, k), n) := by
+    apply sumUpTo_congr
+    intro k
+    intro hk
+    show choose(n, k) * 1 ^ (n - k) * 1 ^ k = choose(n, k)
+    rewrite -> ones k
+    rewrite -> ones (n - k)
+    arith
+  rewrite <- same
+  rewrite <- h
+  refl
+
+-- The product rule. If a first choice can be made in `n` ways, and
+-- after each of them a second choice in `m` ways, there are `n * m`
+-- pairs of choices, whatever the second choices are.
+theorem product_rule (A B : Type) (S : Set A) (T : A -> Set B) (n m : Nat)
+  : HasCard(S, n) -> (forall x : A, x in S -> HasCard(T(x), m))
+    -> HasCard({ p : Prod A B | fst(p) in S /\ snd(p) in T(fst(p)) }, n * m) := by
+  intro hs
+  intro ht
+  unfold HasCard at hs
+  obtain l nd en len := hs
+  unfold Enumerates at en
+  have h : HasCard({ p : Prod A B | p in { p : Prod A B | fst(p) in S /\ snd(p) in T(fst(p)) } /\ elem(fst(p), l) }, sumList(fun x : A => m, l)) := by
+    apply card_fibers_list
+    exact nd
+    intro x
+    intro hx
+    have x_in : x in S := by
+      auto
+    apply card_of_bijection {f := fun y : B => (x, y); S := T(x)}
+    exact ht x x_in
+    auto
+    auto
+    auto
+  rewrite -> sum_const at h
+  rewrite -> len at h
+  have turn : m * n = n * m := by
+    arith
+  rewrite -> turn at h
+  apply card_congr {S := { p : Prod A B | p in { p : Prod A B | fst(p) in S /\ snd(p) in T(fst(p)) } /\ elem(fst(p), l) }}
+  auto
+  exact h
+
+-- Sequences of length `k` with members in `S`, and those that repeat
+-- nothing.
+def Sequences (A : Type) (S : Set A) (k : Nat) : Set (List A)
+  := { l : List A | length(l) = k /\ (forall x : A, elem(x, l) -> x in S) }
+
+def Arrangements (A : Type) (S : Set A) (k : Nat) : Set (List A)
+  := { l : List A | l in Sequences(S, k) /\ Nodup(l) }
+
+theorem card_only (A : Type) (S : Set A) (a : A) : (forall x : A, x in S <-> x = a) -> HasCard(S, 1) := by
+  intro h
+  apply card_congr {S := singleton(a)}
+  auto
+  exact card_singleton
+
+theorem card_sequences (A : Type) (S : Set A) (n k : Nat)
+  : HasCard(S, n) -> HasCard(Sequences(S, k), n ^ k) := by
+  intro hs
+  induction k with
+  | zero =>
+      show HasCard(Sequences(S, 0), 1)
+      apply card_only {a := []}
+      intro l
+      cases l with
+      | nil =>
+          auto
+      | cons h t =>
+          auto
+  | succ j ih =>
+      have pairs : HasCard(prod(S, Sequences(S, j)), n * n ^ j) := card_prod hs ih
+      have turn : n * n ^ j = n ^ (j + 1) := by
+        show n * n ^ j = n ^ j * n
+        arith
+      rewrite -> turn at pairs
+      apply card_of_bijection {f := fun p : Prod A (List A) => cons(fst(p), snd(p)); S := prod(S, Sequences(S, j))}
+      exact pairs
+      auto
+      auto
+      unfold SurjectiveOn
+      intro l
+      cases l with
+      | nil =>
+          auto
+      | cons h t =>
+          intro hl
+          exists (h, t)
+          auto
+
+theorem card_arrangements (A : Type) (k : Nat)
+  : forall (S : Set A) (n : Nat), HasCard(S, n) -> HasCard(Arrangements(S, k), perm(n, k)) := by
+  induction k with
+  | zero =>
+      intro S
+      intro n
+      intro hs
+      show HasCard(Arrangements(S, 0), 1)
+      apply card_only {a := []}
+      intro l
+      cases l with
+      | nil =>
+          auto
+      | cons h t =>
+          auto
+  | succ j ih =>
+      intro S
+      intro n
+      intro hs
+      show HasCard(Arrangements(S, j + 1), n * perm(n - 1, j))
+      apply card_of_bijection {f := fun p : Prod A (List A) => cons(fst(p), snd(p)); S := { p : Prod A (List A) | fst(p) in S /\ snd(p) in Arrangements(diff(S, singleton(fst(p))), j) }}
+      apply product_rule {T := fun x : A => Arrangements(diff(S, singleton(x)), j)}
+      exact hs
+      intro x
+      intro hx
+      obtain m hm fewer := card_remove hx hs
+      have less : n - 1 = m := by
+        arith
+      rewrite -> less
+      exact ih diff(S, singleton(x)) m fewer
+      auto
+      auto
+      unfold SurjectiveOn
+      intro l
+      cases l with
+      | nil =>
+          auto
+      | cons h t =>
+          intro hl
+          exists (h, t)
+          auto
+
+mode classical
+
+-- The subsets of `S` with `k` elements.
+def Selections (A : Type) (S : Set A) (k : Nat) : Set (Set A)
+  := { T : Set A | T subset S /\ HasCard(T, k) }
+
+-- With `a` in `S`, a selection either leaves `a` out or is `a` together
+-- with a smaller selection from the rest.
+theorem selection_without (A : Type) (S T : Set A) (a : A)
+  : T subset diff(S, singleton(a)) <-> T subset S /\ not (a in T) := by
+  split
+  intro h
+  auto
+  intro h
+  intro x
+  intro hx
+  split
+  auto
+  intro same
+  auto
+
+theorem insert_injective (A : Type) (a : A) (T U : Set A)
+  : not (a in T) -> not (a in U) -> union(singleton(a), T) = union(singleton(a), U) -> T = U := by
+  intro ht
+  intro hu
+  intro same
+  have members : forall x : A, x in union(singleton(a), T) <-> x in union(singleton(a), U) := by
+    intro x
+    rewrite -> same
+    auto
+  apply set_ext
+  intro x
+  have h := members x
+  by_cases is_a : x = a
+  auto
+  auto
+
+theorem insert_remove (A : Type) (a : A) (T : Set A)
+  : a in T -> union(singleton(a), diff(T, singleton(a))) = T := by
+  intro ha
+  apply set_ext
+  intro x
+  by_cases is_a : x = a
+  auto
+  auto
+
+theorem card_selections (A : Type) (n : Nat)
+  : forall (S : Set A) (k : Nat), HasCard(S, n) -> HasCard(Selections(S, k), choose(n, k)) := by
+  induction n with
+  | zero =>
+      intro S
+      intro k
+      intro hs
+      cases k with
+      | zero =>
+          show HasCard(Selections(S, 0), 1)
+          apply card_only {a := empty(A)}
+          intro T
+          split
+          intro hT
+          exact card_zero_empty hT.right
+          intro same
+          rewrite -> same
+          split
+          auto
+          exact card_empty
+      | succ j =>
+          show HasCard(Selections(S, j + 1), 0)
+          apply card_of_no_elements
+          intro T
+          intro hT
+          have small := card_subset_le hT.left hT.right hs
+          arith
+  | succ m ih =>
+      intro S
+      intro k
+      intro hs
+      cases k with
+      | zero =>
+          show HasCard(Selections(S, 0), 1)
+          apply card_only {a := empty(A)}
+          intro T
+          split
+          intro hT
+          exact card_zero_empty hT.right
+          intro same
+          rewrite -> same
+          split
+          auto
+          exact card_empty
+      | succ j =>
+          have some : HasCard(S, m + 1) := by
+            exact hs
+          obtain a ha := card_has_element some
+          obtain i hi fewer := card_remove ha some
+          have same : i = m := by
+            arith
+          rewrite -> same at fewer
+          have without : HasCard(Selections(diff(S, singleton(a)), j + 1), choose(m, j + 1)) := ih diff(S, singleton(a)) (j + 1) fewer
+          have rest : HasCard(Selections(diff(S, singleton(a)), j), choose(m, j)) := ih diff(S, singleton(a)) j fewer
+          have with_a : HasCard({ T : Set A | T in Selections(S, j + 1) /\ a in T }, choose(m, j)) := by
+            apply card_of_bijection {f := fun T : Set A => union(singleton(a), T); S := Selections(diff(S, singleton(a)), j)}
+            exact rest
+            unfold MapsTo
+            intro T
+            intro hT
+            have clear := selection_without.left hT.left
+            split
+            split
+            auto
+            exact card_insert clear.right hT.right
+            auto
+            unfold InjectiveOn
+            intro T
+            intro U
+            intro hT
+            intro hU
+            intro equal
+            have clear_T := selection_without.left hT.left
+            have clear_U := selection_without.left hU.left
+            exact insert_injective clear_T.right clear_U.right equal
+            unfold SurjectiveOn
+            intro T
+            intro hT
+            exists diff(T, singleton(a))
+            obtain selected a_in := hT
+            split
+            split
+            auto [selected.left]
+            obtain i2 hi2 smaller := card_remove a_in selected.right
+            have same2 : i2 = j := by
+              arith
+            rewrite <- same2
+            exact smaller
+            exact insert_remove a_in
+          show HasCard(Selections(S, j + 1), choose(m, j) + choose(m, j + 1))
+          apply card_congr {S := union({ T : Set A | T in Selections(S, j + 1) /\ a in T }, Selections(diff(S, singleton(a)), j + 1))}
+          intro T
+          split
+          intro hT
+          cases hT with
+          | left one =>
+              exact one.left
+          | right two =>
+              have clear := selection_without.left two.left
+              split
+              exact clear.left
+              exact two.right
+          intro hT
+          by_cases a_in : a in T
+          left
+          split
+          exact hT
+          exact a_in
+          right
+          split
+          apply selection_without.right
+          split
+          exact hT.left
+          exact a_in
+          exact hT.right
+          apply card_union_disjoint
+          exact with_a
+          exact without
+          intro T
+          intro one
+          intro two
+          have clear := selection_without.left two.left
+          exact clear.right one.right
+
+-- Choosing `i` things from `S` and `j` from `T`, where the two sets have
+-- nothing in common: a product.
+theorem card_selections_two (A : Type) (S T : Set A) (n m i j : Nat)
+  : HasCard(S, n) -> HasCard(T, m) -> (forall x : A, x in S -> x in T -> False)
+    -> HasCard({ U : Set A | U subset union(S, T) /\ HasCard(inter(U, S), i) /\ HasCard(inter(U, T), j) }, choose(n, i) * choose(m, j)) := by
+  intro hs
+  intro ht
+  intro apart
+  have from_s : HasCard(Selections(S, i), choose(n, i)) := card_selections S i hs
+  have from_t : HasCard(Selections(T, j), choose(m, j)) := card_selections T j ht
+  have back_s : forall U V : Set A, U subset S -> V subset T -> inter(union(U, V), S) = U := by
+    intro U
+    intro V
+    intro hU
+    intro hV
+    apply set_ext
+    auto
+  have back_t : forall U V : Set A, U subset S -> V subset T -> inter(union(U, V), T) = V := by
+    intro U
+    intro V
+    intro hU
+    intro hV
+    apply set_ext
+    auto
+  apply card_of_bijection {f := fun p : Prod (Set A) (Set A) => union(fst(p), snd(p)); S := prod(Selections(S, i), Selections(T, j))}
+  exact card_prod from_s from_t
+  unfold MapsTo
+  intro p
+  intro hp
+  have left_eq := back_s fst(p) snd(p) hp.left.left hp.right.left
+  have right_eq := back_t fst(p) snd(p) hp.left.left hp.right.left
+  split
+  auto [hp.left.left, hp.right.left]
+  split
+  show HasCard(inter(union(fst(p), snd(p)), S), i)
+  rewrite -> left_eq
+  exact hp.left.right
+  show HasCard(inter(union(fst(p), snd(p)), T), j)
+  rewrite -> right_eq
+  exact hp.right.right
+  unfold InjectiveOn
+  intro p
+  intro q
+  intro hp
+  intro hq
+  intro same
+  have p1 := back_s fst(p) snd(p) hp.left.left hp.right.left
+  have p2 := back_t fst(p) snd(p) hp.left.left hp.right.left
+  have q1 := back_s fst(q) snd(q) hq.left.left hq.right.left
+  have q2 := back_t fst(q) snd(q) hq.left.left hq.right.left
+  have both : union(fst(p), snd(p)) = union(fst(q), snd(q)) := by
+    exact same
+  rewrite -> both at p1
+  rewrite -> both at p2
+  cases p with
+  | pair a b =>
+      cases q with
+      | pair c d =>
+          auto
+  unfold SurjectiveOn
+  intro U
+  intro hU
+  obtain sub one two := hU
+  exists (inter(U, S), inter(U, T))
+  split
+  split
+  split
+  auto
+  exact one
+  split
+  auto
+  exact two
+  apply set_ext
+  auto
+
+-- All the subsets of a finite set.
+theorem card_subsets (A : Type) (n : Nat)
+  : forall S : Set A, HasCard(S, n) -> HasCard({ T : Set A | T subset S }, 2 ^ n) := by
+  induction n with
+  | zero =>
+      intro S
+      intro hs
+      show HasCard({ T : Set A | T subset S }, 1)
+      have none := card_zero_empty hs
+      apply card_only {a := empty(A)}
+      intro T
+      rewrite -> none
+      split
+      intro hT
+      apply set_ext
+      auto
+      auto
+  | succ m ih =>
+      intro S
+      intro hs
+      have some : HasCard(S, m + 1) := by
+        exact hs
+      obtain a ha := card_has_element some
+      obtain i hi fewer := card_remove ha some
+      have same : i = m := by
+        arith
+      rewrite -> same at fewer
+      have without := ih diff(S, singleton(a)) fewer
+      have with_a : HasCard({ T : Set A | T subset S /\ a in T }, 2 ^ m) := by
+        apply card_of_bijection {f := fun T : Set A => union(singleton(a), T); S := { T : Set A | T subset diff(S, singleton(a)) }}
+        exact without
+        unfold MapsTo
+        intro T
+        intro hT
+        have clear := selection_without.left hT
+        auto
+        unfold InjectiveOn
+        intro T
+        intro U
+        intro hT
+        intro hU
+        intro equal
+        have clear_T := selection_without.left hT
+        have clear_U := selection_without.left hU
+        exact insert_injective clear_T.right clear_U.right equal
+        unfold SurjectiveOn
+        intro T
+        intro hT
+        exists diff(T, singleton(a))
+        split
+        auto
+        exact insert_remove hT.right
+      have double : 2 ^ m + 2 ^ m = 2 ^ (m + 1) := by
+        show 2 ^ m + 2 ^ m = 2 ^ m * 2
+        arith
+      show HasCard({ T : Set A | T subset S }, 2 ^ (m + 1))
+      rewrite <- double
+      apply card_congr {S := union({ T : Set A | T subset S /\ a in T }, { T : Set A | T subset diff(S, singleton(a)) })}
+      intro T
+      split
+      intro hT
+      cases hT with
+      | left one =>
+          exact one.left
+      | right two =>
+          exact (selection_without.left two).left
+      intro hT
+      by_cases a_in : a in T
+      left
+      split
+      exact hT
+      exact a_in
+      right
+      apply selection_without.right
+      split
+      exact hT
+      exact a_in
+      apply card_union_disjoint
+      exact with_a
+      exact without
+      intro T
+      intro one
+      intro two
+      exact (selection_without.left two).right one.right
+
+mode constructive
+
+-- Ways to distribute `n` like things among `r` kinds: the lists of `r`
+-- numbers that add up to `n`. (Epp calls these multisets of size `n`,
+-- and the picture is `n` crosses and `r - 1` bars.)
+def Distributions (r n : Nat) : Set (List Nat)
+  := { l : List Nat | length(l) = r /\ sumList(fun x : Nat => x, l) = n }
+
+defrec raiseFirst (l : List Nat) : List Nat
+| nil => nil
+| cons h t => cons(h + 1, t)
+
+theorem card_distributions (s : Nat)
+  : forall n : Nat, HasCard(Distributions(s + 1, n), choose(n + s, s)) := by
+  induction s with
+  | zero =>
+      intro n
+      have one : choose(n + 0, 0) = 1 := choose_zero
+      rewrite -> one
+      apply card_only {a := [n]}
+      intro l
+      cases l with
+      | nil =>
+          auto
+      | cons h t =>
+          cases t with
+          | nil =>
+              simp
+              split
+              intro e
+              arith
+              intro e
+              arith
+          | cons h2 t2 =>
+              auto
+  | succ j ih =>
+      -- Either the first kind gets nothing, or one thing can be taken
+      -- back from it.
+      have nothing_first : forall n : Nat, HasCard({ l : List Nat | l in Distributions((j + 1) + 1, n) /\ (exists t : List Nat, l = cons(0, t)) }, choose(n + j, j)) := by
+        intro n
+        apply card_of_bijection {f := fun t : List Nat => cons(0, t); S := Distributions(j + 1, n)}
+        exact ih n
+        unfold MapsTo
+        intro t
+        intro ht
+        split
+        simp at ht
+        simp
+        auto
+        exists t
+        refl
+        auto
+        unfold SurjectiveOn
+        intro l
+        intro hl
+        obtain inside starts := hl
+        obtain t ht := starts
+        exists t
+        split
+        rewrite -> ht at inside
+        simp at inside
+        simp
+        auto
+        rewrite -> ht
+        refl
+      intro n
+      induction n with
+      | zero =>
+          have only : HasCard({ l : List Nat | l in Distributions((j + 1) + 1, 0) /\ (exists t : List Nat, l = cons(0, t)) }, choose(0 + j, j)) := nothing_first 0
+          have a : choose(0 + j, j) = 1 := by
+            have e : 0 + j = j := by
+              arith
+            rewrite -> e
+            exact choose_self
+          have b : choose(0 + (j + 1), j + 1) = 1 := by
+            have e : 0 + (j + 1) = j + 1 := by
+              arith
+            rewrite -> e
+            exact choose_self
+          rewrite -> a at only
+          show HasCard(Distributions((j + 1) + 1, 0), choose(0 + (j + 1), j + 1))
+          rewrite -> b
+          apply card_congr {S := { l : List Nat | l in Distributions((j + 1) + 1, 0) /\ (exists t : List Nat, l = cons(0, t)) }}
+          intro l
+          split
+          intro hl
+          exact hl.left
+          intro hl
+          split
+          exact hl
+          cases l with
+          | nil =>
+              auto
+          | cons h t =>
+              simp at hl
+              have zero : h = 0 := by
+                arith
+              exists t
+              rewrite -> zero
+              refl
+          exact only
+      | succ m ihm =>
+          have first : HasCard({ l : List Nat | l in Distributions((j + 1) + 1, m + 1) /\ (exists t : List Nat, l = cons(0, t)) }, choose((m + 1) + j, j)) := nothing_first (m + 1)
+          have second : HasCard({ l : List Nat | l in Distributions((j + 1) + 1, m + 1) /\ (exists (h : Nat) (t : List Nat), l = cons(h + 1, t)) }, choose(m + (j + 1), j + 1)) := by
+            apply card_of_bijection {f := fun l : List Nat => raiseFirst(l); S := Distributions((j + 1) + 1, m)}
+            exact ihm
+            unfold MapsTo
+            intro l
+            intro hl
+            cases l with
+            | nil =>
+                auto
+            | cons h t =>
+                simp at hl
+                split
+                simp
+                split
+                exact hl.left
+                arith
+                exists h
+                exists t
+                refl
+            unfold InjectiveOn
+            intro l
+            intro k
+            intro hl
+            intro hk
+            cases l with
+            | nil =>
+                auto
+            | cons h t =>
+                cases k with
+                | nil =>
+                    auto
+                | cons h2 t2 =>
+                    auto
+            unfold SurjectiveOn
+            intro l
+            intro hl
+            obtain inside starts := hl
+            obtain h t ht := starts
+            exists cons(h, t)
+            split
+            rewrite -> ht at inside
+            simp at inside
+            simp
+            split
+            exact inside.left
+            arith
+            rewrite -> ht
+            refl
+          have e1 : (m + 1) + (j + 1) = (m + (j + 1)) + 1 := by
+            arith
+          have e2 : (m + 1) + j = m + (j + 1) := by
+            arith
+          rewrite -> e2 at first
+          show HasCard(Distributions((j + 1) + 1, m + 1), choose((m + 1) + (j + 1), j + 1))
+          rewrite -> e1
+          rewrite -> pascal
+          apply card_congr {S := union({ l : List Nat | l in Distributions((j + 1) + 1, m + 1) /\ (exists t : List Nat, l = cons(0, t)) }, { l : List Nat | l in Distributions((j + 1) + 1, m + 1) /\ (exists (h : Nat) (t : List Nat), l = cons(h + 1, t)) })}
+          intro l
+          split
+          intro hl
+          cases hl with
+          | left one =>
+              exact one.left
+          | right two =>
+              exact two.left
+          intro hl
+          cases l with
+          | nil =>
+              auto
+          | cons h t =>
+              cases h with
+              | zero =>
+                  left
+                  split
+                  exact hl
+                  exists t
+                  refl
+              | succ i =>
+                  right
+                  split
+                  exact hl
+                  exists i
+                  exists t
+                  refl
+          apply card_union_disjoint
+          exact first
+          exact second
+          intro l
+          intro one
+          intro two
+          obtain t1 h1 := one.right
+          obtain h t2 h2 := two.right
+          auto
