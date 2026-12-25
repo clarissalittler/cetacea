@@ -497,6 +497,7 @@ pub fn head_unfold(subst: &Subst, rules: &Rules, t: &Term) -> hol_kernel::Result
             }
             let beta = beta_norm_conv(&rhs(&root))?;
             let step = trans(&trans(&whole, &root)?, &beta)?;
+            let step = trans(&step, &read_membership(subst, rules, args[1], &rhs(&step))?)?;
             acc = trans(&acc, &step)?;
             continue;
         }
@@ -515,6 +516,46 @@ pub fn head_unfold(subst: &Subst, rules: &Rules, t: &Term) -> hol_kernel::Result
         acc = trans(&acc, &step)?;
     }
     Ok(acc)
+}
+
+/// What `x in set` has just unfolded to, put the way it is read:
+/// `(a, b) in prod(A, B)` is `a in A /\ b in B`, not
+/// `fst(pair(a, b)) in A /\ ...`, and `x in {a, b}` is `x = a \/ x = b`.
+fn read_membership(
+    subst: &Subst,
+    rules: &Rules,
+    set: &Term,
+    unfolded: &Term,
+) -> hol_kernel::Result<Thm> {
+    let (head, args) = set.strip_app();
+    if head.is_const_named("prod") {
+        let projections = Rules {
+            rules: rules
+                .rules
+                .iter()
+                .filter(|rule| {
+                    let function = rule.lhs.strip_app().0;
+                    function.is_const_named("fst") || function.is_const_named("snd")
+                })
+                .cloned()
+                .collect(),
+        };
+        return Ok(normalize(subst, &projections, unfolded)?.0);
+    }
+    let is_singleton = |set: &Term| set.strip_app().0.is_const_named("singleton");
+    if head.is_const_named("union") && args.first().is_some_and(|set| is_singleton(set)) {
+        if let (Some((connective, _)), Some((first, rest))) = (
+            unfolded.as_app().and_then(|(f, _)| f.as_app()),
+            unfolded.dest_or(),
+        ) {
+            let side = |t: &Term| match t.dest_mem() {
+                Some((_, set)) if is_singleton(set) => head_unfold(subst, rules, t),
+                _ => refl(t),
+            };
+            return mk_comb(&mk_comb(&refl(connective)?, &side(first)?)?, &side(rest)?);
+        }
+    }
+    refl(unfolded)
 }
 
 /// `|- t = t'` from `|- t' = t`.

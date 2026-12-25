@@ -26,6 +26,8 @@ policy:
                              (names or `*` patterns such as `add_*`)
   --allow-theorems p,q       the only imported theorems that may be cited
                              (`--allow-theorems none` for no library at all)
+  --symbols                  show formulas as `∀ x : T, x ∈ A ∩ B` rather than
+                             `forall x : T, x in inter(A, B)`
   --arithmetic-by-hand       `+`, `*` and other recursive functions do not
                              compute; proofs cite their equations
   --advisory                 report tactic and theorem rules as warnings
@@ -187,6 +189,7 @@ fn run() -> ExitCode {
             "--deny-axioms" => flags.deny_axioms = true,
             "--deny-classical" => flags.deny_classical = true,
             "--arithmetic-by-hand" => flags.arithmetic_by_hand = true,
+            "--symbols" => opts.symbols = true,
             "--advisory" => flags.advisory = true,
             "--deny-tactics" => match list(args.next()) {
                 Some(items) => flags.deny_tactics.extend(items),

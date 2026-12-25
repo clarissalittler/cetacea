@@ -15,6 +15,9 @@ use serde::Deserialize;
 struct RequestOptions {
     #[serde(default)]
     tier: Option<String>,
+    /// Show formulas in symbols: `x ∈ A ∩ B`.
+    #[serde(default)]
+    symbols: bool,
     #[serde(default)]
     deny_sorry: bool,
     #[serde(default)]
@@ -55,6 +58,7 @@ impl RequestOptions {
                 ..Policy::default()
             },
             std_dir: Some("lib".to_string()),
+            symbols: self.symbols,
         }
         .resolve(
             self.course.as_ref(),

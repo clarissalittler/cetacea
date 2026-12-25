@@ -1,14 +1,22 @@
-// Number Worlds: the page. The rules of play are in game-core.js and the
-// levels in game-data.js, which scripts/build_game.py writes.
+// The page for both games, Logic and Set Worlds and Number Worlds. The
+// rules of play are in game-core.js. The levels are in sets-data.js and
+// game-data.js, which scripts/build_game.py writes.
 
-import { GAME } from "./game-data.js";
+import { GAME as NUMBERS } from "./game-data.js";
+import { GAME as SETS } from "./sets-data.js";
 import {
   checkLevel, counterexample, holeLines, indexLevels, parameters, playTactic, pretty, readProofs, writeProofs,
 } from "./game-core.js";
 
-const levels = indexLevels(GAME);
-const STORE = "cetacea-number-worlds";
 const TIME_LIMIT = 15000;
+const LAST_GAME = "cetacea-last-game";
+const INTRODUCTIONS = {
+  sets: "Prove things about *every* object and *some* object, and then about sets, one typed step at a time. If you have played the circuit games, these are the same proofs in words.\n\nThe worlds build on each other from top to bottom. No level is locked, so you can skip one and come back.",
+  numbers: "Start with `0`, `succ`, and two equations for `+`. Everything else you know about whole numbers has to be proved, and once you have proved it, you can use it.\n\nThe worlds build on each other from top to bottom. No level is locked, so you can skip one and come back.",
+};
+// First worlds, whose theorems only practice a tactic.
+const UNLISTED = ["tutorial", "wires"];
+const SYMBOLS = "∀∃¬∧∨→↔∈∉⊆≠∩∪∖ᶜ∅×𝒫⋃⋂";
 
 const TACTICS = {
   refl: ["refl", "Finish a goal whose two sides are the same expression."],
@@ -23,10 +31,22 @@ const TACTICS = {
   simp: ["simp [add_assoc]", "Rewrite with the listed equations as often as they apply."],
   decide: ["decide", "Finish a goal about specific numbers by computing it."],
   exists: ["exists 3", "Prove `∃ x` by naming the x."],
+  split: ["split", "Prove `P ∧ Q` or `P ↔ Q` in two halves."],
   obtain: ["obtain c hc := h", "From h, which says `∃ c`, get a c and the fact hc about it."],
   left: ["left", "Prove `P ∨ Q` by proving P."],
   right: ["right", "Prove `P ∨ Q` by proving Q."],
   unfold: ["unfold Even", "Replace a defined word by its definition. `unfold Even at h` does it in h."],
+};
+
+const SET_TACTICS = {
+  refl: ["refl", "Finish an equation whose two sides are the same."],
+  cases: ["cases h", "Split `P ∨ Q` or `x ∈ A ∪ B` into its two cases."],
+  exists: ["exists a", "Prove `∃ x` or `x ∈ ⋃F` by naming the object or set."],
+  obtain: ["obtain x hx := h", "From h, which says `∃ x`, get an x and the fact hx about it."],
+  split: ["split", "Prove `P ∧ Q`, `P ↔ Q`, `x ∈ A ∩ B` or `A = B` in two halves."],
+  contradiction: ["contradiction", "Finish a goal when what you are given is impossible, such as `x ∈ ∅`."],
+  by_contra: ["by_contra h", "Assume that the goal is false, call that h, and prove `False`."],
+  by_cases: ["by_cases h : x ∈ A", "Make two goals: in one of them the statement is true, and in the other it is false."],
 };
 
 const $ = (id) => document.getElementById(id);
@@ -46,10 +66,18 @@ function el(tag, attributes = {}, ...children) {
 
 // ---------------------------------------------------------------- text
 
+/** A formula for the page. Code fonts draw `ᶜ` tiny and `⋃` like a U. */
+function math(formula) {
+  return pretty(formula).split(/(ᶜ+|[⋃⋂])/).filter(Boolean).map((part) => {
+    if (part.startsWith("ᶜ")) return el("span", { class: "raised" }, part);
+    return /[⋃⋂]/.test(part) ? el("span", { class: "big" }, part) : part;
+  });
+}
+
 /** `code`, **bold** and *emphasis* in a line of level text. */
 function inline(text) {
   return text.split(/(`[^`]+`|\*\*[^*]+\*\*|\*[^*\s][^*]*\*)/).filter(Boolean).map((part) => {
-    if (/^`.+`$/s.test(part)) return el("code", {}, pretty(part.slice(1, -1)));
+    if (/^`.+`$/s.test(part)) return el("code", {}, math(part.slice(1, -1)));
     if (/^\*\*.+\*\*$/s.test(part)) return el("strong", {}, part.slice(2, -2));
     if (/^\*.+\*$/s.test(part)) return el("em", {}, part.slice(1, -1));
     return part;
@@ -75,9 +103,9 @@ function announce(message) {
 
 // ------------------------------------------------------------ progress
 
-function loadStore() {
+function loadStore(key) {
   try {
-    const saved = JSON.parse(localStorage.getItem(STORE));
+    const saved = JSON.parse(localStorage.getItem(key));
     if (saved && typeof saved.levels === "object") return { name: "", ...saved };
   } catch (error) {
     console.warn("cetacea: could not read saved progress", error);
@@ -85,21 +113,35 @@ function loadStore() {
   return { name: "", levels: {} };
 }
 
-const store = loadStore();
+const games = [SETS, NUMBERS].map((data) => {
+  const key = `cetacea-${data.file.replace(".ctea", "")}`;
+  return {
+    data,
+    key,
+    levels: indexLevels(data),
+    worldById: new Map(data.worlds.map((world) => [world.id, world])),
+    store: loadStore(key),
+  };
+});
+
+/** The game on the page. */
+let game = games[0];
+const gameOf = (id) => games.find(({ levels }) => levels.has(id));
 
 /** What is remembered of a level: {draft, proof, hints}. */
 function record(id) {
-  return store.levels[id] || {};
+  return gameOf(id).store.levels[id] || {};
 }
 
 function remember(id, changes) {
+  const { store } = gameOf(id);
   store.levels[id] = { ...record(id), ...changes };
-  persist();
+  persist(gameOf(id));
 }
 
-function persist() {
+function persist({ key, store }) {
   try {
-    localStorage.setItem(STORE, JSON.stringify(store));
+    localStorage.setItem(key, JSON.stringify(store));
   } catch {
     announce("This browser is not keeping your progress. Use “Save proofs” before you leave.");
   }
@@ -108,10 +150,10 @@ function persist() {
 
 const isSolved = (id) => Boolean(record(id).proof);
 const solvedProofs = () =>
-  new Map([...levels.keys()].filter(isSolved).map((id) => [id, record(id).proof]));
+  new Map([...game.levels.keys()].filter(isSolved).map((id) => [id, record(id).proof]));
 
 function showScore() {
-  $("score").textContent = `${solvedProofs().size} of ${levels.size} levels`;
+  $("score").textContent = `${solvedProofs().size} of ${game.levels.size} levels`;
 }
 
 // ------------------------------------------------------------- checker
@@ -158,11 +200,10 @@ function check(source, options) {
 
 // ----------------------------------------------------------------- map
 
-const worldById = new Map(GAME.worlds.map((world) => [world.id, world]));
 const worldDone = (world) => world.levels.every((level) => isSolved(level.id));
 
 function depth(world) {
-  return world.needs.length ? 1 + Math.max(...world.needs.map((id) => depth(worldById.get(id)))) : 0;
+  return world.needs.length ? 1 + Math.max(...world.needs.map((id) => depth(game.worldById.get(id)))) : 0;
 }
 
 function levelDots(world, current) {
@@ -180,9 +221,9 @@ function levelDots(world, current) {
 }
 
 function worldCard(world) {
-  const ready = world.needs.every((id) => worldDone(worldById.get(id)));
+  const ready = world.needs.every((id) => worldDone(game.worldById.get(id)));
   const status = worldDone(world) ? "finished" : ready ? "ready" : "";
-  const needs = world.needs.map((id) => worldById.get(id).title).join(" and ");
+  const needs = world.needs.map((id) => game.worldById.get(id).title).join(" and ");
   return el("section", { class: `world ${status}`, "data-world": world.id },
     el("h2", {}, world.title),
     el("p", { class: "meta" }, worldDone(world) ? "Finished" : needs ? `Builds on ${needs}` : "Start here"),
@@ -195,10 +236,10 @@ function drawPaths() {
   const svg = area.querySelector("svg");
   const box = area.getBoundingClientRect();
   svg.replaceChildren();
-  for (const world of GAME.worlds) {
+  for (const world of game.data.worlds) {
     for (const id of world.needs) {
       // A path past a whole row would run behind its cards.
-      if (depth(world) - depth(worldById.get(id)) > 1) continue;
+      if (depth(world) - depth(game.worldById.get(id)) > 1) continue;
       const from = area.querySelector(`[data-world="${id}"]`).getBoundingClientRect();
       const to = area.querySelector(`[data-world="${world.id}"]`).getBoundingClientRect();
       const [x1, y1] = [from.x + from.width / 2 - box.x, from.bottom - box.y];
@@ -206,7 +247,7 @@ function drawPaths() {
       const middle = (y1 + y2) / 2;
       const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
       path.setAttribute("d", `M${x1} ${y1}C${x1} ${middle} ${x2} ${middle} ${x2} ${y2}`);
-      if (worldDone(worldById.get(id))) path.setAttribute("class", "open");
+      if (worldDone(game.worldById.get(id))) path.setAttribute("class", "open");
       svg.append(path);
     }
   }
@@ -214,14 +255,14 @@ function drawPaths() {
 
 function showMap() {
   const tiers = [];
-  for (const world of GAME.worlds) (tiers[depth(world)] ||= []).push(world);
-  const next = [...levels.values()].find((level) => !isSolved(level.id));
+  for (const world of game.data.worlds) (tiers[depth(world)] ||= []).push(world);
+  const next = [...game.levels.values()].find((level) => !isSolved(level.id));
   const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
   svg.setAttribute("aria-hidden", "true");
-  document.title = `${GAME.title} · Cetacea`;
+  document.title = `${game.data.title} · Cetacea`;
   page.replaceChildren(el("div", { class: "map" },
-    el("h1", {}, GAME.title),
-    prose("Start with `0`, `succ`, and two equations for `+`. Everything else you know about whole numbers has to be proved, and once you have proved it, you can use it.\n\nThe worlds build on each other from top to bottom. No level is locked, so you can skip one and come back."),
+    el("h1", {}, game.data.title),
+    prose(INTRODUCTIONS[game.data.id]),
     next && el("a", { class: "primary button", href: `#${next.id}` },
       `${solvedProofs().size ? "Continue" : "Start"}: ${next.world.title}, level ${next.number}`),
     el("div", { class: "worlds" }, svg, tiers.map((tier) => el("div", { class: "tier" }, tier.map(worldCard))))));
@@ -237,8 +278,8 @@ async function showLevel(level) {
   const body = record(level.id).draft || record(level.id).proof || "sorry";
   play = { level, body, state: null, active: 0, undo: [], typed: [], recall: 0, asText: false, busy: false };
   const mine = play;
-  document.title = `${level.title} · ${GAME.title}`;
-  const ordered = [...levels.values()];
+  document.title = `${level.title} · ${game.data.title}`;
+  const ordered = [...game.levels.values()];
   const [before, after] = [ordered[level.position - 1], ordered[level.position + 1]];
 
   mine.hints = el("section", { class: "hints", "aria-label": "Hints" });
@@ -249,6 +290,7 @@ async function showLevel(level) {
     "aria-label": "Next tactic", placeholder: "type a tactic", autocomplete: "off", autocapitalize: "off", spellcheck: "false", onkeydown: recall,
   });
   mine.command = el("form", { class: "command", onsubmit: submit }, mine.input, el("button", { class: "primary" }, "Run"));
+  mine.symbols = symbolKeys(level);
   page.replaceChildren(el("div", { class: "level" },
     el("section", { class: "lesson", "aria-label": "Lesson" },
       el("div", { class: "meta" }, `${level.world.title}, level ${level.number} of ${level.world.levels.length}`),
@@ -261,12 +303,20 @@ async function showLevel(level) {
         before && el("a", { href: `#${before.id}` }, "Previous"),
         after && el("a", { href: `#${after.id}` }, "Next"))),
     el("section", { class: "bench", "aria-label": "Your proof" },
-      el("div", { class: "statement" }, el("h2", {}, "Theorem"), el("code", {}, pretty(level.statement))),
-      mine.sheet, mine.command, mine.feedback, mine.script),
+      el("div", { class: "statement" }, el("h2", {}, "Theorem"), el("code", {}, math(level.statement))),
+      mine.sheet, mine.command, mine.symbols, mine.feedback, mine.script),
     shelf(level)));
   showHints();
   await refresh(mine);
   if (play === mine && matchMedia("(pointer: fine)").matches) mine.input.focus({ preventScroll: true });
+}
+
+/** Buttons for the symbols of this level that a keyboard doesn't have. */
+function symbolKeys(level) {
+  const used = game.data.options.symbols ? [...SYMBOLS].filter((symbol) =>
+    level.statement.includes(symbol) || (symbol === "∈" && level.statement.includes(": Set"))) : [];
+  return el("div", { class: "symbols", role: "group", "aria-label": "Insert a symbol", hidden: !used.length }, used.map((symbol) =>
+    el("button", { type: "button", "aria-label": symbol, onclick: () => insertText(symbol) }, math(symbol))));
 }
 
 function showHints() {
@@ -289,7 +339,7 @@ function showHints() {
 /** Check the whole proof again and redraw. */
 async function refresh(mine) {
   try {
-    mine.state = await checkLevel(check, GAME, levels, mine.level, mine.body);
+    mine.state = await checkLevel(check, game.data, game.levels, mine.level, mine.body);
   } catch (error) {
     if (play === mine) complain({ message: error.message, notes: [] });
     return;
@@ -319,6 +369,7 @@ function draw() {
   feedback.className = "feedback";
   feedback.replaceChildren();
   play.command.hidden = asText || state.passed;
+  play.symbols.hidden = state.passed || !play.symbols.children.length;
   play.active = Math.max(0, Math.min(play.active, state.holes.length - 1));
   drawSheet();
   drawScript();
@@ -330,30 +381,33 @@ function draw() {
 async function warnIfFalse(mine, body) {
   const hole = mine.state.holes[mine.active];
   if (!hole) return;
-  const values = await counterexample(check, GAME, levels, mine.level, body, hole).catch(() => null);
+  const values = await counterexample(check, game.data, game.levels, mine.level, body, hole).catch(() => null);
   if (values && play === mine && mine.body === body && mine.state.holes[mine.active] === hole) {
     complain({ message: `This goal is false when ${values}, so it can't be proved from here. Undo and try a different step.`, notes: [] }, "warning");
   }
 }
+
+/** `Nat`, `Set Obj`, `Obj → Prop`: a type, not something assumed. */
+const IS_TYPE = /^(?:(?:Nat|Obj|Set|Prop)\b|[\s()→]|->)+$/;
 
 function goalView(level, goal) {
   const text = [goal.target, ...goal.hyps.map(([, formula]) => formula)].join(" ");
   const mentioned = (name) => new RegExp(`(^|[^\\w'])${name}($|[^\\w'])`).test(text);
   const introduced = new Set(goal.vars.map((entry) => entry.split(":")[0].trim()));
   const fixed = parameters(level.statement)
-    .filter(({ type }) => type === "Nat" || type === "Prop")
+    .filter(({ type }) => IS_TYPE.test(type))
     .map(({ names, type }) => ({ names: names.filter((name) => mentioned(name) && !introduced.has(name)), type }))
     .filter(({ names }) => names.length)
-    .map(({ names, type }) => `${names.join(", ")} : ${type}`);
+    .map(({ names, type }) => `${names.join(", ")} : ${pretty(type)}`);
   const variables = [...fixed, ...goal.vars];
   const insert = (name) => el("button", { type: "button", title: `Insert ${name}`, onclick: () => insertText(name) }, name);
   return el("div", { class: "sheet" },
     (variables.length || goal.hyps.length) > 0 && el("h2", {}, "Given"),
     (variables.length || goal.hyps.length) > 0 && el("ul", { class: "given" },
       variables.length > 0 && el("li", { class: "meta" }, variables.join("; ")),
-      goal.hyps.map(([name, formula]) => el("li", {}, insert(name), `: ${pretty(formula)}`))),
+      goal.hyps.map(([name, formula]) => el("li", {}, insert(name), ": ", math(formula)))),
     el("h2", {}, "Goal"),
-    el("p", { class: "target" }, pretty(goal.target)));
+    el("p", { class: "target" }, math(goal.target)));
 }
 
 /** In text mode, the goal where checking stopped. */
@@ -380,7 +434,8 @@ function drawSheet() {
 
 function solvedCard() {
   const { level, state } = play;
-  const next = [...levels.values()][level.position + 1];
+  const next = [...game.levels.values()][level.position + 1];
+  const nextGame = games[games.indexOf(game) + 1];
   const words = state.steps.map((step) => step.explanation);
   return el("div", { class: "solved-card", tabindex: "-1" },
     el("h2", {}, "Level complete"),
@@ -392,8 +447,10 @@ function solvedCard() {
       next
         ? el("button", { class: "primary", onclick: () => { location.hash = next.id; } },
           next.world === level.world ? "Next level" : `On to ${next.world.title}`)
-        : el("strong", {}, "That was the last level."),
-      el("button", { class: "quiet", onclick: () => { location.hash = ""; } }, "Map")));
+        : nextGame
+          ? el("button", { class: "primary", onclick: () => { location.hash = nextGame.data.id; } }, `On to ${nextGame.data.title}`)
+          : el("strong", {}, "That was the last level."),
+      el("button", { class: "quiet", onclick: () => { location.hash = game.data.id; } }, "Map")));
 }
 
 function drawScript() {
@@ -410,7 +467,7 @@ function drawScript() {
     const holes = holeLines(body);
     view = el("pre", {}, body.split("\n").flatMap((line, i) => {
       const n = holes.indexOf(i);
-      if (n < 0) return [pretty(line), "\n"];
+      if (n < 0) return [...math(line), "\n"];
       return [line.match(/^\s*/)[0], el("button", {
         type: "button", class: "hole", "aria-pressed": String(n === active), onclick: () => selectHole(n),
       }, holes.length > 1 ? `goal ${n + 1}` : "to prove"), "\n"];
@@ -434,7 +491,7 @@ async function submit(event) {
   if (mine.busy || !hole) return;
   mine.busy = true;
   try {
-    const result = await playTactic(check, GAME, levels, mine.level, mine.body, hole, typed);
+    const result = await playTactic(check, game.data, game.levels, mine.level, mine.body, hole, typed);
     if (play !== mine) return;
     if (result.error) {
       complain(result.error);
@@ -506,7 +563,7 @@ function editText(event) {
   editTimer = setTimeout(async () => {
     if (play !== mine) return;
     const body = mine.body;
-    const state = await checkLevel(check, GAME, levels, mine.level, body).catch((error) => ({
+    const state = await checkLevel(check, game.data, game.levels, mine.level, body).catch((error) => ({
       errors: [{ message: error.message, notes: [], line: 0 }], steps: [], holes: [], initial: [], passed: false,
     }));
     if (play !== mine || mine.body !== body) return;
@@ -536,7 +593,7 @@ function insertText(name) {
   const box = play.asText ? play.script.querySelector("textarea") : play.input;
   if (!box || play.state.passed) return;
   const before = box.value.slice(0, box.selectionStart);
-  const space = before && !/[\s([]$/.test(before) ? " " : "";
+  const space = before && !/[\s([{]$/.test(before) && name !== "ᶜ" ? " " : "";
   box.setRangeText(space + name, box.selectionStart, box.selectionEnd, "end");
   if (play.asText) box.dispatchEvent(new Event("input"));
   box.focus();
@@ -548,24 +605,24 @@ function shelf(level) {
   const { tactics, theorems } = level.available;
   const badge = (list, name) => list.includes(name) && el("span", { class: "new" }, "new");
   const tacticItem = (name) => {
-    const [form, meaning] = TACTICS[name] || [name, ""];
+    const [form, meaning] = (game.data === SETS && SET_TACTICS[name]) || TACTICS[name] || [name, ""];
     return el("li", {}, el("button", { type: "button", class: "item", onclick: () => insertText(name) },
       el("strong", {}, form), badge(level.tactics, name), el("span", { class: "what" }, inline(meaning))));
   };
   const theoremItem = (name, statement, isNew) =>
     el("li", { "data-search": `${name} ${pretty(statement)}`.toLowerCase() },
       el("button", { type: "button", class: "item theorem", onclick: () => insertText(name) },
-        el("strong", {}, name), isNew, el("span", { class: "what" }, pretty(statement))));
+        el("strong", {}, name), isNew, el("span", { class: "what" }, math(statement))));
 
   const groups = [["From the definitions", theorems.map((name) =>
-    theoremItem(name, GAME.library[name], badge(level.theorems, name)))]];
-  for (const world of GAME.worlds) {
+    theoremItem(name, game.data.library[name], badge(level.theorems, name)))]];
+  for (const world of game.data.worlds) {
     const usable = world.levels.filter((other) => level.available.levels.includes(other.id));
-    if (usable.length && world.id !== "tutorial") {
+    if (usable.length && !UNLISTED.includes(world.id)) {
       groups.push([world.title, usable.map((other) =>
         theoremItem(other.id, other.statement.slice(other.id.length).trim(), false))]);
     } else if (usable.some((other) => other.id === "succ_eq_add_one")) {
-      const other = levels.get("succ_eq_add_one");
+      const other = game.levels.get("succ_eq_add_one");
       groups[0][1].push(theoremItem(other.id, other.statement.slice(other.id.length).trim(), false));
     }
   }
@@ -598,7 +655,7 @@ $("saveButton").addEventListener("click", () => {
   $("saveSummary").textContent = size
     ? `The file will hold your proofs of ${size} level${size === 1 ? "" : "s"}.`
     : "You have not finished a level yet, so there is nothing to save.";
-  $("playerName").value = store.name;
+  $("playerName").value = game.store.name || games.find(({ store }) => store.name)?.store.name || "";
   $("saveDialog").querySelector("[value=save]").disabled = !size;
   $("saveDialog").returnValue = "";
   $("saveDialog").showModal();
@@ -606,12 +663,12 @@ $("saveButton").addEventListener("click", () => {
 
 $("saveDialog").addEventListener("close", () => {
   if ($("saveDialog").returnValue !== "save") return;
-  store.name = $("playerName").value.trim();
-  persist();
-  const text = writeProofs(GAME, levels, solvedProofs(), store.name);
+  game.store.name = $("playerName").value.trim();
+  persist(game);
+  const text = writeProofs(game.data, game.levels, solvedProofs(), game.store.name);
   const link = el("a", {
     href: URL.createObjectURL(new Blob([text], { type: "text/plain" })),
-    download: "number-worlds.ctea",
+    download: game.data.file,
   });
   link.click();
   setTimeout(() => URL.revokeObjectURL(link.href), 10000);
@@ -624,13 +681,14 @@ $("openFile").addEventListener("change", async () => {
   $("openFile").value = "";
   if (!file) return;
   announce("Checking the proofs in that file…");
-  const proofs = [...readProofs(await file.text())].filter(([id]) => levels.has(id));
+  const proofs = [...readProofs(await file.text())].filter(([id]) => gameOf(id));
   let added = 0;
   const rejected = [];
   try {
     for (const [id, body] of proofs) {
       if (/^sorry\b/.test(body)) continue;
-      const state = await checkLevel(check, GAME, levels, levels.get(id), body);
+      const { data, levels } = gameOf(id);
+      const state = await checkLevel(check, data, levels, levels.get(id), body);
       if (!state.passed) rejected.push(id);
       else if (!isSolved(id)) {
         remember(id, { proof: body });
@@ -642,22 +700,52 @@ $("openFile").addEventListener("change", async () => {
     return;
   }
   route();
-  announce(!proofs.length ? "That file has no proofs from this game."
+  announce(!proofs.length ? "That file has no proofs from these games."
     : `Added ${added} level${added === 1 ? "" : "s"} that you had not finished in this browser.${rejected.length ? ` These did not check: ${rejected.join(", ")}.` : ""}`);
 });
 
 // -------------------------------------------------------------- routing
 
+/** `#numbers` and `#sets` are the maps, and `#zero_add` is a level. */
 function route() {
   play = null;
   announce("");
-  const level = levels.get(decodeURIComponent(location.hash.slice(1)));
+  const id = decodeURIComponent(location.hash.slice(1));
+  const last = readLastGame();
+  game = gameOf(id)
+    || games.find(({ data }) => data.id === id)
+    || games.find(({ data }) => data.id === last)
+    || games[0];
+  rememberLastGame(game.data.id);
+  $("map").href = `#${game.data.id}`;
+  for (const { data } of games) {
+    const link = $(`${data.id}Game`);
+    if (data === game.data) link.setAttribute("aria-current", "true");
+    else link.removeAttribute("aria-current");
+  }
+  showScore();
   window.scrollTo(0, 0);
-  if (level) showLevel(level);
+  if (gameOf(id)) showLevel(game.levels.get(id));
   else showMap();
+}
+
+// Only a convenience, so a browser that keeps nothing is no problem.
+function readLastGame() {
+  try {
+    return localStorage.getItem(LAST_GAME);
+  } catch {
+    return null;
+  }
+}
+
+function rememberLastGame(id) {
+  try {
+    localStorage.setItem(LAST_GAME, id);
+  } catch {
+    // The next visit starts at the first game.
+  }
 }
 
 addEventListener("hashchange", route);
 addEventListener("resize", drawPaths);
-showScore();
 route();

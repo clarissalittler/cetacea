@@ -3,7 +3,8 @@
 Number Worlds (`web2/game.html`) is a proof game in the style of the
 [Natural Number Game](https://github.com/leanprover-community/NNG4) (NNG).
 It runs in the browser with Cetacea as its checker. It needs no account
-and no server.
+and no server. The same page has [Logic and Set Worlds](SET_WORLDS.md), which
+comes before it.
 
 | World | Levels | What it is about | Nearest NNG world |
 | --- | --- | --- | --- |
@@ -44,7 +45,7 @@ cargo build -p hol_wasm --target wasm32-unknown-unknown --release
 python3 -m http.server 8000
 ```
 
-Then open <http://localhost:8000/web2/game.html>. A link can go straight to
+Then open <http://localhost:8000/web2/game.html#numbers>. A link can go straight to
 a level: `game.html#zero_add`.
 
 ## Grading

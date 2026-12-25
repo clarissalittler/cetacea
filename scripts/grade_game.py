@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Grade files saved from the Number Worlds game.
+"""Grade files saved from Number Worlds or Logic and Set Worlds.
 
     python3 scripts/grade_game.py SUBMISSIONS [--worlds tutorial,addition]
                                   [--csv grades.csv] [--details]
@@ -8,11 +8,12 @@ SUBMISSIONS is a file, a folder (searched recursively, so an unpacked
 download from a course site works as it is) or a .zip of one.
 
 Nothing in a file is trusted except its proofs. Each one is checked again
-against the statement in `game/worlds`, with the tactics and theorems of
+against the statement in `game/`, with the tactics and theorems of
 its own level, so editing a statement, adding an axiom, leaving a `sorry`
 or using a tactic too early earns nothing. A level counts by itself: a
 proof that cites an earlier level is accepted whether or not that level
-was finished, as it is in the game.
+was finished, as it is in the game. Without --worlds, the table covers
+every world of the games that the files have proofs from.
 """
 
 from __future__ import annotations
@@ -77,12 +78,12 @@ def submissions(path: Path) -> list[tuple[str, str]]:
     return sorted((name, data.decode("utf-8-sig", "replace")) for name, data in entries)
 
 
-def verdict(worlds: list[dict], level: dict, proof: list[str]) -> str | None:
+def verdict(game: dict, level: dict, proof: list[str]) -> str | None:
     """Why a proof earns nothing, or None when it is right."""
     if proof == ["sorry"] or proof[0].startswith("sorry "):
         return "not finished"
     try:
-        return build_game.check_level(worlds, level, proof)
+        return build_game.check_level(game, level, proof)
     except (build_game.Problem, subprocess.TimeoutExpired) as problem:
         return f"could not be checked: {problem}"
 
@@ -103,29 +104,36 @@ def main() -> int:
     options = parser.parse_args()
 
     try:
-        worlds = build_game.load()
+        games = build_game.load()
     except build_game.Problem as problem:
         parser.error(str(problem))
-    graded = worlds
-    if options.worlds:
-        wanted = [name.strip() for name in options.worlds.split(",")]
-        unknown = set(wanted) - {world["id"] for world in worlds}
-        if unknown:
-            parser.error(
-                f"no world called {', '.join(sorted(unknown))}; "
-                f"there are {', '.join(world['id'] for world in worlds)}"
-            )
-        graded = [world for world in worlds if world["id"] in wanted]
-    levels = {level["id"]: level for world in graded for level in world["levels"]}
-
     if not options.submissions.exists():
         parser.error(f"{options.submissions} does not exist")
     files = submissions(options.submissions)
     if not files:
         parser.error(f"no .ctea or .txt files in {options.submissions}")
+    proofs = {name: read_proofs(text) for name, text in files}
+
+    if options.worlds:
+        wanted = [name.strip() for name in options.worlds.split(",")]
+        known = [world["id"] for game in games for world in game["worlds"]]
+        unknown = set(wanted) - set(known)
+        if unknown:
+            parser.error(
+                f"no world called {', '.join(sorted(unknown))}; there are {', '.join(known)}"
+            )
+    else:
+        named = {level for found in proofs.values() for level in found}
+        played = [
+            game for game in games
+            if named & {level["id"] for level in build_game.levels_of(game)}
+        ]
+        wanted = [world["id"] for game in played or games for world in game["worlds"]]
+    graded = [world for game in games for world in game["worlds"] if world["id"] in wanted]
+    levels = {level["id"]: level for world in graded for level in world["levels"]}
+    game_of = {level["id"]: game for game in games for level in build_game.levels_of(game)}
 
     # Many students find the same proof, so each distinct one runs once.
-    proofs = {name: read_proofs(text) for name, text in files}
     jobs = {
         (level, tuple(proof))
         for found in proofs.values()
@@ -135,7 +143,7 @@ def main() -> int:
     build_game.build_checker()
     with ThreadPoolExecutor(max_workers=os.cpu_count() or 2) as pool:
         results = dict(
-            zip(jobs, pool.map(lambda job: verdict(worlds, levels[job[0]], list(job[1])), jobs))
+            zip(jobs, pool.map(lambda job: verdict(game_of[job[0]], levels[job[0]], list(job[1])), jobs))
         )
 
     header = ["file", "name", *(world["id"] for world in graded), "total", "out of"]

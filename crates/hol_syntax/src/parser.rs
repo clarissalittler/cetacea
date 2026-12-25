@@ -1309,6 +1309,12 @@ impl<'a> Parser<'a> {
             let eq = Expr::Binary(BinOp::Eq, Box::new(lhs), Box::new(rhs), span);
             return Ok(Expr::Not(Box::new(eq), span));
         }
+        if self.eat(&Tok::NotIn) {
+            let rhs = self.parse_arith()?;
+            let span = lhs.span().to(rhs.span());
+            let mem = Expr::Binary(BinOp::Mem, Box::new(lhs), Box::new(rhs), span);
+            return Ok(Expr::Not(Box::new(mem), span));
+        }
         let op = match self.peek() {
             Some(Token { tok: Tok::Eq, .. }) => Some(BinOp::Eq),
             Some(Token { tok: Tok::Le, .. }) => Some(BinOp::Le),
@@ -1333,6 +1339,13 @@ impl<'a> Parser<'a> {
     fn parse_arith(&mut self) -> Result<Expr> {
         let mut lhs = self.parse_mul()?;
         loop {
+            if let Some(token) = self.peek().filter(|token| token.tok == Tok::Cup) {
+                let name = Ident::new("union", token.span);
+                self.pos += 1;
+                let rhs = self.parse_mul()?;
+                lhs = set_operation(name, vec![lhs, rhs]);
+                continue;
+            }
             let op = match self.peek() {
                 Some(Token { tok: Tok::Plus, .. }) => BinOp::Add,
                 Some(Token {
@@ -1350,11 +1363,24 @@ impl<'a> Parser<'a> {
 
     fn parse_mul(&mut self) -> Result<Expr> {
         let mut lhs = self.parse_pow()?;
-        while self.at(&Tok::Star) {
+        while let Some(token) = self.peek() {
+            let operator = token.span;
+            let set = match token.tok {
+                Tok::Star => None,
+                Tok::Cap => Some("inter"),
+                Tok::SetMinus => Some("diff"),
+                Tok::Times => Some("prod"),
+                _ => break,
+            };
             self.pos += 1;
             let rhs = self.parse_pow()?;
-            let span = lhs.span().to(rhs.span());
-            lhs = Expr::Binary(BinOp::Mul, Box::new(lhs), Box::new(rhs), span);
+            lhs = match set {
+                Some(name) => set_operation(Ident::new(name, operator), vec![lhs, rhs]),
+                None => {
+                    let span = lhs.span().to(rhs.span());
+                    Expr::Binary(BinOp::Mul, Box::new(lhs), Box::new(rhs), span)
+                }
+            };
         }
         Ok(lhs)
     }
@@ -1377,6 +1403,13 @@ impl<'a> Parser<'a> {
 
     /// Application: `f(a, b)`, possibly repeated.
     pub fn parse_app(&mut self) -> Result<Expr> {
+        if let Some(token) = self.peek() {
+            if let Some(name) = prefix_operation(&token.tok) {
+                self.pos += 1;
+                let operand = self.nested(|p| p.parse_app())?;
+                return Ok(set_operation(Ident::new(name, token.span), vec![operand]));
+            }
+        }
         if let Some(Token {
             tok: Tok::Ident(name),
             span,
@@ -1401,7 +1434,16 @@ impl<'a> Parser<'a> {
         let mut head = self.parse_atom()?;
         // A number is not a function: in `add_assoc a 1 (b + c)` the
         // parenthesis starts the next argument.
-        while !matches!(head, Expr::Num(..)) && self.at(&Tok::LParen) {
+        while !matches!(head, Expr::Num(..)) {
+            if let Some(token) = self.peek().filter(|token| token.tok == Tok::Complement) {
+                let name = Ident::new("compl", token.span);
+                self.pos += 1;
+                head = set_operation(name, vec![head]);
+                continue;
+            }
+            if !self.at(&Tok::LParen) {
+                break;
+            }
             self.pos += 1;
             let mut args = Vec::new();
             if !self.at(&Tok::RParen) {
@@ -1439,8 +1481,18 @@ impl<'a> Parser<'a> {
             },
             Tok::Num(n) => Ok(Expr::Num(*n, token.span)),
             Tok::LParen => {
-                let inner = self.parse_expr()?;
-                self.expect(&Tok::RParen)?;
+                let mut parts = vec![self.parse_expr()?];
+                while self.eat(&Tok::Comma) {
+                    parts.push(self.parse_expr()?);
+                }
+                let close = self.expect(&Tok::RParen)?;
+                let mut inner = parts.pop().expect("one part");
+                // `(a, b)` is `pair(a, b)`, and `(a, b, c)` is `(a, (b, c))`.
+                while let Some(first) = parts.pop() {
+                    let name = Expr::Var(Ident::new("pair", token.span));
+                    let span = token.span.to(close);
+                    inner = Expr::App(Box::new(name), vec![first, inner], span);
+                }
                 Ok(inner)
             }
             Tok::LBrace => self.parse_set(token.span),
@@ -1598,7 +1650,15 @@ impl<'a> Parser<'a> {
     fn starts_proof_atom(&self) -> bool {
         matches!(
             self.peek().map(|t| &t.tok),
-            Some(Tok::Ident(_) | Tok::Num(_) | Tok::LParen | Tok::LBrace)
+            Some(
+                Tok::Ident(_)
+                    | Tok::Num(_)
+                    | Tok::LParen
+                    | Tok::LBrace
+                    | Tok::PowerSet
+                    | Tok::BigCup
+                    | Tok::BigCap
+            )
         ) && !self.at_ident("at")
             && !self.at_ident("with")
     }
@@ -1628,6 +1688,12 @@ impl<'a> Parser<'a> {
                 }
             }
             Tok::Num(_) | Tok::LBrace => ProofExpr::Term(self.parse_app()?),
+            Tok::PowerSet | Tok::BigCup | Tok::BigCap => {
+                let name = Ident::new(prefix_operation(&token.tok).expect("a prefix"), token.span);
+                self.pos += 1;
+                let operand = self.nested(|p| p.parse_proof_atom())?;
+                ProofExpr::Term(set_operation(name, vec![as_term(operand)?]))
+            }
             Tok::LParen => {
                 // Try a parenthesized proof expression first, then fall
                 // back to a term such as `(x = y)`.
@@ -1636,7 +1702,12 @@ impl<'a> Parser<'a> {
                 let as_proof = self
                     .parse_proof_expr()
                     .ok()
-                    .filter(|_| self.at(&Tok::RParen));
+                    .filter(|_| self.at(&Tok::RParen))
+                    // `(A ∩ B)ᶜ` is a set.
+                    .filter(|_| {
+                        self.peek_at(1)
+                            .is_none_or(|next| next.tok != Tok::Complement)
+                    });
                 match as_proof {
                     Some(inner) => {
                         let close = self.expect(&Tok::RParen)?;
@@ -1661,6 +1732,11 @@ impl<'a> Parser<'a> {
                 )
             }
         };
+        while let Some(token) = self.peek().filter(|token| token.tok == Tok::Complement) {
+            self.pos += 1;
+            let name = Ident::new("compl", token.span);
+            atom = ProofExpr::Term(set_operation(name, vec![as_term(atom)?]));
+        }
         // Postfix `.left` / `.right` after a parenthesized expression.
         while self.at(&Tok::Dot) {
             let Some(Token {
@@ -1765,4 +1841,31 @@ fn split_projections(name: &str, span: Span) -> ProofExpr {
         expr = ProofExpr::Proj(Box::new(expr), projection, span);
     }
     expr
+}
+
+/// The operations written before a set or a family.
+fn prefix_operation(tok: &Tok) -> Option<&'static str> {
+    match tok {
+        Tok::PowerSet => Some("powerset"),
+        Tok::BigCup => Some("bigunion"),
+        Tok::BigCap => Some("biginter"),
+        _ => None,
+    }
+}
+
+/// An argument that has turned out to be part of a term.
+fn as_term(atom: ProofExpr) -> Result<Expr> {
+    match atom {
+        ProofExpr::Name(ident) => Ok(Expr::Var(ident)),
+        ProofExpr::Term(expr) => Ok(expr),
+        other => err(other.span(), "expected a set, found a proof"),
+    }
+}
+
+/// `A ∩ B` is another way to write `inter(A, B)`, and so on.
+fn set_operation(name: Ident, operands: Vec<Expr>) -> Expr {
+    let span = operands
+        .iter()
+        .fold(name.span, |span, operand| span.to(operand.span()));
+    Expr::App(Box::new(Expr::Var(name)), operands, span)
 }
