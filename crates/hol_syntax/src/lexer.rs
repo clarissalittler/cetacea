@@ -106,6 +106,24 @@ pub enum Tok {
     Le,
     /// `<`
     Lt,
+    /// `∉`
+    NotIn,
+    /// `∩`
+    Cap,
+    /// `∪`
+    Cup,
+    /// `∖`, also written `\`
+    SetMinus,
+    /// `×`
+    Times,
+    /// `ᶜ`, after a set
+    Complement,
+    /// `𝒫`, before a set
+    PowerSet,
+    /// `⋃`, before a family of sets
+    BigCup,
+    /// `⋂`, before a family of sets
+    BigCap,
 }
 
 impl fmt::Display for Tok {
@@ -140,6 +158,15 @@ impl fmt::Display for Tok {
             Tok::Minus => "-",
             Tok::Le => "<=",
             Tok::Lt => "<",
+            Tok::NotIn => "∉",
+            Tok::Cap => "∩",
+            Tok::Cup => "∪",
+            Tok::SetMinus => "∖",
+            Tok::Times => "×",
+            Tok::Complement => "ᶜ",
+            Tok::PowerSet => "𝒫",
+            Tok::BigCup => "⋃",
+            Tok::BigCap => "⋂",
         };
         write!(f, "`{text}`")
     }
@@ -310,6 +337,16 @@ pub fn lex_line(number: u32, text: &str) -> Result<Vec<Token>, LexError> {
                 '∃' => Tok::Ident("exists".to_string()),
                 '∈' => Tok::Ident("in".to_string()),
                 '⊆' => Tok::Ident("subset".to_string()),
+                '∉' => Tok::NotIn,
+                '∩' => Tok::Cap,
+                '∪' => Tok::Cup,
+                '∖' | '\\' => Tok::SetMinus,
+                '×' => Tok::Times,
+                'ᶜ' => Tok::Complement,
+                '∅' => Tok::Ident("empty".to_string()),
+                '𝒫' => Tok::PowerSet,
+                '⋃' => Tok::BigCup,
+                '⋂' => Tok::BigCap,
                 'λ' => Tok::Ident("fun".to_string()),
                 other => {
                     return Err(LexError {
@@ -318,7 +355,7 @@ pub fn lex_line(number: u32, text: &str) -> Result<Vec<Token>, LexError> {
                             format!("unexpected character `{other}`")
                         } else {
                             format!(
-                                "unexpected character `{other}`; only the connective and quantifier symbols are accepted as Unicode aliases"
+                                "unexpected character `{other}`; only the symbols of logic, arithmetic and sets are accepted outside ASCII"
                             )
                         },
                     })

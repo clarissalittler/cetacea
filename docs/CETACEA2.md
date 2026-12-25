@@ -248,13 +248,31 @@ its examples has a link that opens it in the editor, and
 `scripts/check_tutorial.py` (run in CI) checks every example and every
 quoted error against the checker.
 
-### Number Worlds
+### The games
 
-`web2/game.html` is a game in the style of the Natural Number Game: 83
-levels that build arithmetic from `0`, `succ` and the equations for `+`
-and `*`. The player types one tactic at a time. See
-[NUMBER_WORLDS.md](NUMBER_WORLDS.md) for how to assign, grade and extend
-it.
+`web2/game.html` has two games in the style of the Natural Number Game. The
+player types one tactic at a time. Logic and Set Worlds has 97 levels on
+quantifiers, sets and families of sets; see [SET_WORLDS.md](SET_WORLDS.md).
+Number Worlds has 83 levels that build arithmetic from `0`, `succ` and the equations for `+`
+and `*`; see [NUMBER_WORLDS.md](NUMBER_WORLDS.md) for how to assign, grade
+and extend either one.
+
+## Sets in symbols
+
+Sets can be typed in words or in symbols: `inter(A, B)` or `A ∩ B`,
+`union(A, B)` or `A ∪ B`, `diff(A, B)`, `A ∖ B` or `A \ B`, `compl(A)` or `Aᶜ`,
+`empty(T)` or `∅`, `powerset(A)` or `𝒫(A)`, `prod(A, B)` or `A × B`,
+`pair(a, b)` or `(a, b)`, `not (x in A)` or `x ∉ A`. For a family `F : Set (Set T)`,
+`bigunion(F)` or `⋃F` is the union of its members and `biginter(F)` or `⋂F` is
+their intersection.
+
+The checker answers in words unless it is run with `--symbols` (in the
+browser's options, `"symbols": true`).
+
+- `split` on `A = B` leaves `A ⊆ B` and `B ⊆ A`.
+- With `h : A ⊆ B` and `hx : x ∈ A`, `h x hx` proves `x ∈ B`.
+- `x ∈ {a, b}` unfolds to `x = a ∨ x = b`, and `rewrite` accepts `x ∈ {a}` as
+  the equation it stands for.
 
 ## Arithmetic by hand
 
@@ -303,7 +321,9 @@ Compilation is also bounded (512 nodes, depth 64).
 This is diagnostic search, not a proof rule or a decision procedure.
 No countermodel found means **unknown**, not valid. Definitions, sets,
 datatypes, arithmetic, and higher-order binders are deliberately declined
-by this search; the separate arithmetic feedback remains available.
+by this search. Arithmetic has its own, and so do sets: statements about
+sets, families, relations and products are evaluated in full with one, two
+and three objects, up to a million steps, unless the file has an axiom.
 Supported declared axioms constrain candidate worlds. Any unsupported
 axiom, including a polymorphic axiom, disables first-order search rather
 than being ignored. In particular, the full prelude currently imports an

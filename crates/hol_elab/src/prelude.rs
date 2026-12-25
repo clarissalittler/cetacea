@@ -21,6 +21,8 @@ def diff (A : Type) (S T : Set A) : Set A := { x : A | x in S /\\ not (x in T) }
 def compl (A : Type) (S : Set A) : Set A := { x : A | not (x in S) }
 def complement (A : Type) (S : Set A) : Set A := compl(S)
 def powerset (A : Type) (S : Set A) : Set (Set A) := { T : Set A | T subset S }
+def bigunion (A : Type) (F : Set (Set A)) : Set A := { x : A | exists S : Set A, S in F /\\ x in S }
+def biginter (A : Type) (F : Set (Set A)) : Set A := { x : A | forall S : Set A, S in F -> x in S }
 def prod (A : Type) (B : Type) (S : Set A) (T : Set B) : Set (Prod A B) := { p : Prod A B | fst(p) in S /\\ snd(p) in T }
 ";
 

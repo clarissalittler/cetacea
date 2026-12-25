@@ -15,6 +15,7 @@ import {
   checkLevel, counterexample, indexLevels, parameters, playTactic, pretty, readProofs, writeProofs,
 } from "../web2/game-core.js";
 import { GAME } from "../web2/game-data.js";
+import { GAME as SETS } from "../web2/sets-data.js";
 
 const wasmPath = new URL("../target/wasm32-unknown-unknown/release/hol_wasm.wasm", import.meta.url);
 const { instance } = await WebAssembly.instantiate(readFileSync(wasmPath), {});
@@ -38,14 +39,17 @@ async function check(source, options) {
 }
 
 const levels = indexLevels(GAME);
-const state = (id, body) => checkLevel(check, GAME, levels, levels.get(id), body);
+const setLevels = indexLevels(SETS);
+/** The game that a level belongs to, as the arguments that name it. */
+const place = (id) => (levels.has(id) ? [GAME, levels, levels.get(id)] : [SETS, setLevels, setLevels.get(id)]);
+const state = (id, body) => checkLevel(check, ...place(id), body);
 
 /** Type tactics one after another, each at the first open goal. */
 async function type(id, ...tactics) {
   let body = "sorry";
   let now = await state(id, body);
   for (const tactic of tactics) {
-    const result = await playTactic(check, GAME, levels, levels.get(id), body, now.holes[0], tactic);
+    const result = await playTactic(check, ...place(id), body, now.holes[0], tactic);
     if (result.error) return { body, now, error: result.error };
     ({ body, state: now } = result);
   }
@@ -53,7 +57,7 @@ async function type(id, ...tactics) {
 }
 
 test("every level opens with one goal and no errors", async () => {
-  for (const level of levels.values()) {
+  for (const level of [...levels.values(), ...setLevels.values()]) {
     const { errors, holes, passed } = await state(level.id, "sorry");
     assert.deepEqual([errors, holes.length, passed], [[], 1, false], level.id);
   }
@@ -145,6 +149,40 @@ test("statements are read and shown", () => {
     { names: ["a", "b"], type: "Nat" }, { names: ["h"], type: "a = (b + 0)" },
   ]);
   assert.equal(pretty("not a + b = 0 -> x <= y /\\ (exists c : Nat, y = x + c)"), "a + b ≠ 0 → x ≤ y ∧ (∃ c : Nat, y = x + c)");
+  assert.equal(pretty("exists 0"), "exists 0");
   assert.equal(pretty("not Even(n) \\/ not succ(k) = 0"), "¬ Even(n) ∨ succ(k) ≠ 0");
   assert.equal(pretty("rewrite <- h"), "rewrite <- h");
+});
+
+test("the two games share no level", () => {
+  assert.deepEqual([...setLevels.keys()].filter((id) => levels.has(id)), []);
+});
+
+test("goals about sets are shown in symbols, and can be typed in them", async () => {
+  const { now } = await type("sub_refl", "intro x hx");
+  assert.deepEqual(now.holes[0].goal.hyps, [["hx", "x ∈ A"]]);
+  assert.equal(now.holes[0].goal.target, "x ∈ A");
+  assert.ok((await type("sub_use", "exact h x hx")).now.passed);
+});
+
+test("a step inside a case may open several goals", async () => {
+  const { body, now } = await type("inter_over_union", "split", "intro x hx", "cases hx.right", "left", "split");
+  assert.deepEqual(now.errors, []);
+  assert.equal(now.holes.length, 4);
+  assert.match(body, /\| left h1 =>\n    left\n    split\n    sorry\n    sorry\n/);
+});
+
+test("cases on a big union names a set and what is known of it", async () => {
+  assert.match((await type("big_union_mono", "intro x hx", "cases hx")).body, /\| intro S hS =>/);
+  assert.match((await type("big_union_mono", "intro x hx", "cases hx with T hT")).body, /\| intro T hT =>/);
+  assert.match((await type("some_left", "cases h")).body, /\| intro x hx =>/);
+});
+
+test("a wrong turn about sets gets a small example", async () => {
+  const { body, now } = await type("union_mem", "left");
+  assert.equal(
+    await counterexample(check, ...place("union_mem"), body, now.holes[0]),
+    "1 is the only object; A = ∅; B = {1}; x = 1");
+  const start = await state("only_one", "sorry");
+  assert.equal(await counterexample(check, ...place("only_one"), "sorry", start.holes[0]), null);
 });

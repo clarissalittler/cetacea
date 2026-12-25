@@ -148,6 +148,9 @@ pub struct Env {
     /// policy for sections that teach where arithmetic comes from.
     /// Imported files always compute.
     pub arithmetic_by_hand: bool,
+    /// Terms are shown as `∀ x : T, x ∈ A ∩ B` rather than
+    /// `forall x : T, x in inter(A, B)`. Both can be typed either way.
+    pub symbols: bool,
     counter: u64,
 }
 
@@ -171,6 +174,7 @@ impl Env {
             local_declarations: Vec::new(),
             importing: false,
             arithmetic_by_hand: false,
+            symbols: false,
             counter: 0,
         }
     }

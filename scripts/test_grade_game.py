@@ -75,6 +75,16 @@ class Grading(unittest.TestCase):
         rows, _ = grade({f"{i}.ctea": HEADER.format(i) + cheat for i, cheat in enumerate(cheats)})
         self.assertEqual([row["total"] for row in rows], ["0"] * len(cheats))
 
+    def test_both_games_are_graded(self):
+        sets = "theorem sub_refl (A : Set Obj) : A ⊆ A := by\n  intro x hx\n  exact hx\n"
+        early = "theorem compl_twice (A : Set Obj) : Aᶜᶜ = A := by\n  simp\n"
+        [row], _ = grade({"set-worlds.ctea": HEADER.format("Ada") + sets + early})
+        self.assertEqual((row["subsets"], row["complement"], row["out of"]), ("1", "0", "97"))
+        self.assertNotIn("addition", row)
+        rows, _ = grade(
+            {"a.ctea": sets, "b.ctea": HEADER.format("Bo") + HONEST}, "--worlds", "subsets,addition")
+        self.assertEqual([row["total"] for row in rows], ["1", "1"])
+
     def test_odd_files_do_not_stop_the_run(self):
         rows, _ = grade({
             "a.ctea": "",

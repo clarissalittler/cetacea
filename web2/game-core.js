@@ -52,12 +52,12 @@ export function levelSource(game, levels, level, body) {
   return { source: `${source}${indent(body, 2)}\n`, offset };
 }
 
-function levelOptions(level) {
+function levelOptions(game, level) {
   return {
     path: "web/main.ctea",
-    tier: "fol_nat",
+    ...game.options,
     policy: {
-      arithmetic_by_hand: true,
+      ...game.options.policy,
       deny_axioms: true,
       allow_tactics: level.available.tactics,
       allow_theorems: level.available.theorems,
@@ -80,7 +80,7 @@ function describe(diagnostic, level) {
 /** Check a level's proof. Line numbers in the result count from 0. */
 export async function checkLevel(check, game, levels, level, body) {
   const { source, offset } = levelSource(game, levels, level, body);
-  const result = await check(source, levelOptions(level));
+  const result = await check(source, levelOptions(game, level));
   const errors = result.diagnostics
     .filter((d) => d.severity === "error")
     .map((d) => ({ ...describe(d, level), line: d.line - offset - 1 }));
@@ -138,7 +138,7 @@ function expansions(text, level, goal) {
     return [withArms("zero", `succ ${pick(0, "k", "m", "j")} ${pick(1, "ih")}`)];
   }
   const known = goal.hyps.find(([name]) => name === subject);
-  const bound = known && known[1].match(/^exists (\w+)/);
+  const bound = known && known[1].match(/^(?:exists|∃) (\w+)/);
   const first = names[0] || (bound ? fresh(taken, bound[1]) : fresh(taken, "h1", "h"));
   const second = names[1] || (bound ? fresh(taken, `h${first}`) : fresh(taken, "h2", "h"));
   return [
@@ -160,6 +160,20 @@ function replaceLine(body, line, text) {
 }
 
 /**
+ * `cases h with h1 h2` where h1 turned out to be an object or a set, as
+ * for `x ∈ ⋃F`: the same step with names that suit, or null.
+ */
+function namedWitness(form, level, hole, state) {
+  const arm = form.match(/^\| intro (\S+) \S+ =>$/m);
+  const inside = arm && state.holes.find((next) => next.line > hole.line);
+  const witness = inside?.goal.vars.find((entry) => entry.split(":")[0].trim() === arm[1]);
+  if (!witness) return null;
+  const taken = takenNames(level, hole.goal);
+  const name = witness.includes(": Set") ? fresh(taken, "S", "T", "U") : fresh(taken, "x", "y", "z", "w");
+  return form.replace(arm[0], `| intro ${name} ${fresh(taken, `h${name}`)} =>`);
+}
+
+/**
  * Fill the hole on `line` with one tactic, leaving a new hole for every
  * goal it opens. Resolves to {body, state} or {error}.
  */
@@ -170,30 +184,39 @@ export async function playTactic(check, game, levels, level, body, hole, typed) 
     return { error: { message: "`sorry` leaves the goal unproved, and it is already open", notes: [] } };
   }
   let failure = null;
+  const chosen = /\swith\s+\S/.test(text);
   for (const form of expansions(text, level, hole.goal)) {
     const isBlock = form.includes("\n");
     let next = replaceLine(body, hole.line, isBlock ? form : `${form}\nsorry`);
     let state = await checkLevel(check, game, levels, level, next);
     const step = state.steps.find((s) => s.line === hole.line && !s.placeholder);
-    const bad = state.errors.find((e) => e.line <= hole.line);
-    if (!isBlock && step && !bad) {
+    // The step worked, even if the one `sorry` after it leaves goals open.
+    if (!isBlock && step) {
       const open = step.after.length - hole.waiting + 1;
       if (open !== 1) {
         next = replaceLine(body, hole.line, [form, ...Array(open).fill("sorry")].join("\n"));
         state = await checkLevel(check, game, levels, level, next);
       }
     }
-    if (!state.errors.length) return { body: next, state };
+    if (!state.errors.length) {
+      const better = isBlock && !chosen && namedWitness(form, level, hole, state);
+      if (better) {
+        next = replaceLine(body, hole.line, better);
+        state = await checkLevel(check, game, levels, level, next);
+      }
+      return { body: next, state };
+    }
     failure = failure || state.errors[0];
   }
   return { error: failure };
 }
 
-/** Values that make the open goal false, such as "n = 0", or null. */
+/** What makes the open goal false, such as "n = 0" or "A = ∅", or null. */
 export async function counterexample(check, game, levels, level, body, hole) {
   const probe = replaceLine(body, hole.line, "show_goal");
   const { source } = levelSource(game, levels, level, probe);
-  const result = await check(source, { path: "web/main.ctea", tier: "fol_nat" });
+  // Without the level's rules, which could forbid `show_goal`.
+  const result = await check(source, { path: "web/main.ctea", ...game.options, policy: {} });
   for (const diagnostic of result.diagnostics) {
     for (const note of diagnostic.notes) {
       // The note is about the whole statement or about this goal.
@@ -206,7 +229,8 @@ export async function counterexample(check, game, levels, level, body, hole) {
 
 const SYMBOLS = [
   [/<->/g, "↔"], [/->/g, "→"], [/<=/g, "≤"], [/\/\\/g, "∧"], [/\\\//g, "∨"],
-  [/\bforall\b/g, "∀"], [/\bexists\b/g, "∃"],
+  // `exists 0` is a tactic, and stays as it is typed.
+  [/\bforall\b/g, "∀"], [/\bexists(?= \w[\w' ]*(?: : |,))/g, "∃"],
   // `not a = b`, when nothing else is under the `not`.
   [/\bnot ([^()=→↔∧∨]*(?:\([^()]*\)[^()=→↔∧∨]*)*) = /g, "$1 ≠ "],
   [/\bnot\b/g, "¬"],

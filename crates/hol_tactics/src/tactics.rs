@@ -14,6 +14,7 @@ use hol_kernel::{
     and_intro, and_left, and_right, assume, eq_mp, excluded_middle, exists_elim, exists_intro,
     false_elim, forall_elim, forall_intro, iff_intro, iff_left, iff_right, imp_elim, imp_intro,
     or_elim, or_left, or_right, refl, sorry, sym, trans, true_intro, Name, Term, TermView, Thm,
+    Type,
 };
 use hol_syntax::{
     CaseArm, Expr, HaveProof, Ident, Mode, ProofExpr, RewriteDir, SimpTarget, Span, Tactic,
@@ -874,6 +875,53 @@ impl<'a> Runner<'a> {
             state.close(vec![forward, backward], just);
             return Ok(());
         }
+        if let Some((a, b)) = unfolded.dest_eq() {
+            if let Some(elem) = set_element_type(a.ty()) {
+                let (a, b) = (a.clone(), b.clone());
+                let inclusion = |small: &Term, large: &Term| -> Result<Goal> {
+                    let ty = Type::funs(&[a.ty().clone(), a.ty().clone()], Type::prop());
+                    let subset = self
+                        .env
+                        .theory()
+                        .constant("subset", ty)
+                        .map_err(kernel(span))?;
+                    Ok(Goal {
+                        target: Term::apps(&subset, &[small.clone(), large.clone()])
+                            .map_err(kernel(span))?,
+                        ..goal.clone()
+                    })
+                };
+                let goals = vec![inclusion(&a, &b)?, inclusion(&b, &a)?];
+                let (subst, rules) = self.computation().clone();
+                let extensionality = self
+                    .env
+                    .theory()
+                    .theorem(hol_kernel::SET_EXT)
+                    .expect("kernel principle")
+                    .clone();
+                let just: Justification = Box::new(move |thms| {
+                    let elementwise = |thm: &Thm| -> hol_kernel::Result<Thm> {
+                        eq_mp(&head_unfold(&subst, &rules, thm.concl())?, thm)
+                    };
+                    let ext = hol_kernel::inst_type(
+                        &extensionality,
+                        &std::iter::once((Name::new("A"), elem.clone())).collect(),
+                    );
+                    let ext = forall_elim(&forall_elim(&ext, &a)?, &b)?;
+                    let x = Term::free("%element", elem.clone());
+                    let same = iff_intro(
+                        &forall_elim(&elementwise(&thms[0])?, &x)?,
+                        &forall_elim(&elementwise(&thms[1])?, &x)?,
+                    )?;
+                    eq_mp(
+                        &sym(&conv)?,
+                        &imp_elim(&ext, &hol_kernel::forall_intro(&x, &same)?)?,
+                    )
+                });
+                state.close(goals, just);
+                return Ok(());
+            }
+        }
         Err(Diagnostic::new(
             span,
             format!(
@@ -1255,7 +1303,16 @@ impl<'a> Runner<'a> {
                 .map_err(kernel(span))?;
                 continue;
             }
-            break;
+            if concl.dest_eq().is_some() {
+                break;
+            }
+            // `x in {a}` says `x = a`.
+            let unfolded = head_unfold(&ctx.subst, &ctx.rules, &concl).map_err(kernel(span))?;
+            if rhs(&unfolded) == concl {
+                break;
+            }
+            let applied = ctx.subst.apply_thm(&equation).map_err(kernel(span))?;
+            equation = eq_mp(&unfolded, &applied).map_err(kernel(span))?;
         }
         let concl = ctx.subst.apply(equation.concl());
         if concl.dest_eq().is_none() {
@@ -2225,6 +2282,14 @@ impl<'a> Runner<'a> {
             }
         }
         Ok(())
+    }
+}
+
+/// `T` when the type is `Set T`.
+fn set_element_type(ty: &Type) -> Option<Type> {
+    match ty {
+        Type::Con(name, args) if name.as_str() == hol_kernel::SET => args.first().cloned(),
+        _ => None,
     }
 }
 
