@@ -368,6 +368,8 @@ fn explain_step(text: &str, before: &[GoalView], after: &[GoalView], by_hand: bo
         }
         "arith" => "Adding up the equations and inequalities in the context gives this goal, so it is done."
             .to_string(),
+        "auto" => "Routine logic closes this goal: taking the hypotheses apart and putting them together."
+            .to_string(),
         "assumption" => format!("A hypothesis already states `{target}`."),
         "contradiction" => "The hypotheses are contradictory, so anything follows.".to_string(),
         "exfalso" => "It suffices to derive a contradiction: the goal becomes `False`.".to_string(),

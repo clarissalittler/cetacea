@@ -2,6 +2,7 @@
 //! expressions, unification, conversions, and the tactic interpreter.
 
 pub mod arith;
+pub mod auto;
 pub mod conv;
 pub mod decide;
 pub mod eval;

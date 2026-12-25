@@ -779,6 +779,7 @@ fn parse_tactic_line(tokens: &[Token], span: Span) -> Result<TacticKind> {
         "trivial" => TacticKind::Trivial,
         "decide" => TacticKind::Decide,
         "arith" => TacticKind::Arith(p.parse_proof_list()?),
+        "auto" => TacticKind::Auto(p.parse_proof_list()?),
         "assumption" => TacticKind::Assumption,
         "split" | "constructor" => TacticKind::Split,
         "left" => TacticKind::Left,
@@ -916,6 +917,7 @@ pub const TACTIC_NAMES: &[&str] = &[
     "trivial",
     "decide",
     "arith",
+    "auto",
     "assumption",
     "split",
     "constructor",
@@ -1487,6 +1489,25 @@ impl<'a> Parser<'a> {
                 Ok(inner)
             }
             Tok::LBrace => self.parse_set(token.span),
+            Tok::LBracket => {
+                let mut elements = Vec::new();
+                if !self.at(&Tok::RBracket) {
+                    loop {
+                        elements.push(self.parse_expr()?);
+                        if !self.eat(&Tok::Comma) {
+                            break;
+                        }
+                    }
+                }
+                let close = self.expect(&Tok::RBracket)?;
+                // `[a, b]` is `cons(a, cons(b, nil))`.
+                let span = token.span.to(close);
+                let nil = Expr::Var(Ident::new("nil", span));
+                Ok(elements.into_iter().rev().fold(nil, |rest, first| {
+                    let cons = Expr::Var(Ident::new("cons", span));
+                    Expr::App(Box::new(cons), vec![first, rest], span)
+                }))
+            }
             other => err(token.span, format!("expected an expression, found {other}")),
         }
     }
@@ -1663,6 +1684,7 @@ impl<'a> Parser<'a> {
                     | Tok::Num(_)
                     | Tok::LParen
                     | Tok::LBrace
+                    | Tok::LBracket
                     | Tok::PowerSet
                     | Tok::BigCup
                     | Tok::BigCap
@@ -1695,7 +1717,7 @@ impl<'a> Parser<'a> {
                     split_projections(name, token.span)
                 }
             }
-            Tok::Num(_) | Tok::LBrace => ProofExpr::Term(self.parse_app()?),
+            Tok::Num(_) | Tok::LBrace | Tok::LBracket => ProofExpr::Term(self.parse_app()?),
             Tok::PowerSet | Tok::BigCup | Tok::BigCap => {
                 let name = Ident::new(prefix_operation(&token.tok).expect("a prefix"), token.span);
                 self.pos += 1;

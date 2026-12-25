@@ -404,6 +404,9 @@ pub enum TacticKind {
     Decide,
     /// Linear arithmetic over the hypotheses and any extra facts listed.
     Arith(Vec<ProofExpr>),
+    /// A bounded search for a proof from the hypotheses and any lemmas
+    /// listed.
+    Auto(Vec<ProofExpr>),
     Assumption,
     Apply(ProofExpr),
     Split,

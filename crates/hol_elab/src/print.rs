@@ -91,6 +91,23 @@ fn listed_elements<'t>(t: &'t Term, out: &mut Vec<&'t Term>) -> bool {
         && listed_elements(args[1], out)
 }
 
+/// The elements of `cons(a, cons(b, nil))`, which is written `[a, b]`.
+fn list_elements(t: &Term) -> Option<Vec<&Term>> {
+    let mut elements = Vec::new();
+    let mut rest = t;
+    loop {
+        let (head, args) = rest.strip_app();
+        match args.as_slice() {
+            [first, tail] if head.is_const_named("cons") => {
+                elements.push(*first);
+                rest = tail;
+            }
+            [] if head.is_const_named("nil") && !elements.is_empty() => return Some(elements),
+            _ => return None,
+        }
+    }
+}
+
 fn infix_symbol(name: &str, ty: &Type) -> Option<(&'static str, u8, bool)> {
     // (symbol, precedence, right associative)
     Some(match name {
@@ -192,6 +209,17 @@ impl Printer<'_> {
         }
         let (head, args) = t.strip_app();
         if let Some((name, ty)) = head.as_const() {
+            if let Some(elements) = list_elements(t) {
+                self.out.push('[');
+                for (i, element) in elements.iter().enumerate() {
+                    if i > 0 {
+                        self.out.push_str(", ");
+                    }
+                    self.term(element, 0);
+                }
+                self.out.push(']');
+                return;
+            }
             if self.env.symbols && self.set_operation(t, name.as_str(), &args, prec) {
                 return;
             }

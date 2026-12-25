@@ -365,6 +365,7 @@ impl<'a> Runner<'a> {
             TacticKind::Trivial => self.trivial(state, goal, span),
             TacticKind::Decide => self.decide(state, goal, span),
             TacticKind::Arith(extra) => self.arith(state, goal, extra, span),
+            TacticKind::Auto(lemmas) => self.auto(state, goal, lemmas, span),
             TacticKind::Assumption => self.assumption(state, goal, span),
             TacticKind::Split => self.split(state, goal, span),
             TacticKind::Left => self.left_right(state, goal, true, span),
@@ -897,6 +898,50 @@ impl<'a> Runner<'a> {
         ))
     }
 
+    /// Routine logic. See [`crate::auto`].
+    fn auto(
+        &mut self,
+        state: &mut ProofState,
+        goal: &Goal,
+        extra: &[ProofExpr],
+        span: Span,
+    ) -> Result<()> {
+        let mut given = Vec::new();
+        for (_, hyp) in &goal.hyps {
+            given.push(assume(hyp).map_err(kernel(span))?);
+        }
+        let mut lemmas = Vec::new();
+        for expr in extra {
+            let mut ctx = self.ctx(goal);
+            let thm = ctx.elab_proof(expr)?;
+            lemmas.push(ctx.subst.apply_thm(&thm).map_err(kernel(span))?);
+        }
+        let mut vars = goal.vars.clone();
+        vars.extend(
+            goal.hyps
+                .iter()
+                .map(|(_, t)| t)
+                .chain([&goal.target])
+                .flat_map(|t| t.free_vars())
+                .map(|(name, ty)| Term::free(name, ty)),
+        );
+        vars.sort();
+        vars.dedup();
+        let (subst, rules) = self.computation();
+        let mut search = crate::auto::Auto::new(self.env, subst, rules);
+        let proved = search
+            .prove(&vars, &given, &lemmas, &goal.target)
+            .map_err(kernel(span))?;
+        let Some(thm) = proved else {
+            return Err(Diagnostic::new(
+                span,
+                "`auto` did not find a proof; it takes routine steps only, so break the goal down or name the lemma it needs, as in `auto [lemma]`".to_string(),
+            ));
+        };
+        state.close(vec![], Box::new(move |_| Ok(thm.clone())));
+        Ok(())
+    }
+
     fn assumption(&mut self, state: &mut ProofState, goal: &Goal, span: Span) -> Result<()> {
         let ctx = self.ctx(goal);
         let nt = ctx.norm(&goal.target).map_err(kernel(span))?;
@@ -1224,11 +1269,27 @@ impl<'a> Runner<'a> {
         let mut ctx = self.ctx(goal);
         let thm = ctx.elab_proof(proof)?;
         let thm = ctx.finalize(&thm, span, "the hypothesis")?;
-        if names.len() != 2 {
+        if names.len() < 2 {
             return Err(Diagnostic::new(span, "`obtain` names a witness and its property, or the two halves of a conjunction: `obtain x hx := h`".to_string()));
         }
+        // `obtain x y hx hy := h` keeps taking apart what the last name
+        // would have stood for.
+        let mut goal = goal.clone();
+        let mut thm = thm;
+        let mut names = names;
+        while names.len() > 2 {
+            let rest = Ident::new("_rest", names[1].span);
+            let pair = vec![names[0].clone(), rest];
+            let (subgoals, just) =
+                self.destructure(&goal, thm, &[("intro".to_string(), pair)], span)?;
+            state.close(subgoals, just);
+            goal = state.current().cloned().expect("goal");
+            let (_, last) = goal.hyps.pop().expect("the rest");
+            thm = assume(&last).map_err(kernel(span))?;
+            names = &names[1..];
+        }
         let (subgoals, just) =
-            self.destructure(goal, thm, &[("intro".to_string(), names.to_vec())], span)?;
+            self.destructure(&goal, thm, &[("intro".to_string(), names.to_vec())], span)?;
         state.close(subgoals, just);
         Ok(())
     }

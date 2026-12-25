@@ -396,8 +396,22 @@ pub(crate) fn rewrite_children(
             mk_comb(&cf, &cx).map(Some)
         }
         TermView::Lam(..) => {
-            let (var, body) = t.open_fresh(&BTreeSet::new()).expect("lambda");
-            visit(&body)?.map(|cb| abs(&var, &cb)).transpose()
+            let (mut var, body) = t.open_fresh(&BTreeSet::new()).expect("lambda");
+            let Some(mut inner) = visit(&body)? else {
+                return Ok(None);
+            };
+            // A hypothesis used below may be about another variable of the
+            // same name. Then the bound one needs a different name.
+            if inner.hyps().iter().any(|hyp| hyp.contains_var(&var)) {
+                let avoid = inner.hyps().iter().flat_map(Term::free_var_names).collect();
+                let (renamed, body) = t.open_fresh(&avoid).expect("lambda");
+                var = renamed;
+                match visit(&body)? {
+                    Some(again) => inner = again,
+                    None => return Ok(None),
+                }
+            }
+            abs(&var, &inner).map(Some)
         }
         _ => Ok(None),
     }
