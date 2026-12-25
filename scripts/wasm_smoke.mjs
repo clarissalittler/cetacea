@@ -87,5 +87,6 @@ await run("22 * 22 = 484 by simp", "logic fol_nat\ntheorem t : 22 * 22 = 484 := 
 await run("30 * 30 computed (over depth cap)", "logic fol_nat\ntheorem t : 30 * 30 = 30 * 30 := by\n  simp\n  refl\n", {}, (r) => typeof r.ok === "boolean" || "no result");
 await run("graphs with named edges", readFileSync(join(root, "examples/multigraphs.ctea"), "utf8"), {}, (r) => r.ok === true || firstErr(r));
 await run("integers and primes", readFileSync(join(root, "examples/integers.ctea"), "utf8"), {}, (r) => r.ok === true || firstErr(r));
+await run("languages", readFileSync(join(root, "examples/languages.ctea"), "utf8"), {}, (r) => r.ok === true || firstErr(r));
 await run("counting and probability", readFileSync(join(root, "examples/combinatorics.ctea"), "utf8"), {}, (r) => r.ok === true || firstErr(r));
 process.exit(failures ? 1 : 0);

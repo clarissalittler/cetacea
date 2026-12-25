@@ -14,7 +14,7 @@ use std::rc::Rc;
 use hol_elab::Env;
 use hol_kernel::{
     abs, beta_norm_conv, eta, forall_elim, inst_type, mk_comb, refl, sym, trans, Name, Term,
-    TermView, Thm, Type, TypeSubst,
+    TermView, Thm, Type, TypeSubst, SET,
 };
 
 use crate::eval::{is_ground, Evaluator};
@@ -582,7 +582,15 @@ pub fn head_unfold(subst: &Subst, rules: &Rules, t: &Term) -> hol_kernel::Result
             continue;
         }
         if !rules.is_def_constant(name) {
-            break;
+            // A set defined by recursion, at a known constructor.
+            let is_set = matches!(current.ty(), Type::Con(name, _) if name.as_str() == SET);
+            match rewrite_root(subst, rules, &current).filter(|_| is_set) {
+                Some(step) => {
+                    acc = trans(&acc, &step)?;
+                    continue;
+                }
+                None => break,
+            }
         }
         let Some(head_eq) = rewrite_root(subst, rules, head) else {
             break;

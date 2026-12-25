@@ -105,6 +105,10 @@ pub fn standard_library() -> VirtualFs {
         include_str!("../../../lib/divisibility.ctea"),
     );
     fs.add(
+        "lib/language.ctea",
+        include_str!("../../../lib/language.ctea"),
+    );
+    fs.add(
         "lib/probability.ctea",
         include_str!("../../../lib/probability.ctea"),
     );

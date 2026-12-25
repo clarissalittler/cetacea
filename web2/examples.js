@@ -573,6 +573,85 @@ theorem larger_prime (n : Nat) : exists p : Int, Prime(p) /\\ Int.of(n) < p := b
 `,
   },
   {
+    name: "Languages and regular expressions",
+    source: `logic hol
+
+import std/language.ctea
+
+-- Languages and regular expressions. A string is a list of symbols, so
+-- \`[a, b, b]\` is the string abb, and \`[]\` is the empty string.
+
+data Letter
+| a
+| b
+| c
+
+-- \`a(b|c)*a\`: strings that start and end with an a, with no a between.
+def fenced : Regex Letter
+  := inOrder([char(a), star(alt(char(b), char(c))), char(a)])
+
+theorem in_fenced : [a, b, c, c, a] in Language(fenced) := by
+  decide
+
+theorem not_in_fenced : not ([a, b, a, a] in Language(fenced)) := by
+  decide
+
+-- The same first fact by hand, one step of the definition at a time.
+theorem ab_star : [a, b, a, b] in Star(Concat({[a]}, {[b]})) := by
+  have ab : [a, b] in Concat({[a]}, {[b]}) := by
+    exists [a]
+    exists [b]
+    auto
+  exact star_step {u := [a, b]; v := [a, b]} ab (star_one ab)
+
+-- All the strings of length 2 over {a, b, c}. A statement about every
+-- string of one length is finite, so \`decide\` can go through them.
+def pairs : List (List Letter)
+  := [[a, a], [a, b], [a, c], [b, a], [b, b], [b, c], [c, a], [c, b], [c, c]]
+
+theorem strings_of_length_two (w : List Letter) : w in Strings(2) <-> elem(w, pairs) := by
+  split
+  have listed : forall v : List Letter, length(v) = 2 -> elem(v, pairs) := by
+    rewrite -> every_string
+    decide
+  exact listed w
+  have long : forall v : List Letter, elem(v, pairs) -> length(v) = 2 := by
+    rewrite -> every_listed
+    decide
+  exact long w
+
+-- Two expressions can define the same language: \`(r*)*\` and \`r*\`.
+theorem star_twice (A : Type) (r : Regex A) : Language(star(star(r))) = Language(star(r)) := by
+  exact star_star
+
+-- And \`r | r*\` is \`r*\`.
+theorem one_or_many (A : Type) (r : Regex A) : Language(alt(r, star(r))) = Language(star(r)) := by
+  apply set_ext
+  intro w
+  split
+  intro h
+  cases h with
+  | left one =>
+      exact star_one one
+  | right many =>
+      exact many
+  intro h
+  right
+  exact h
+
+-- Different expressions, different languages: a string settles it.
+theorem order_matters
+  : not (Language(seq(char(a), char(b))) = Language(seq(char(b), char(a)))) := by
+  intro h
+  have yes : [a, b] in Language(seq(char(a), char(b))) := by
+    decide
+  rewrite -> h at yes
+  have no : not ([a, b] in Language(seq(char(b), char(a)))) := by
+    decide
+  exact no yes
+`,
+  },
+  {
     name: "Classical reasoning",
     source: `-- Constructive mode rejects excluded middle; classical mode allows it.
 

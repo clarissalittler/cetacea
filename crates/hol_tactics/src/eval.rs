@@ -67,7 +67,8 @@ pub struct Evaluator {
     set_ext: Option<Thm>,
     rules: BTreeMap<String, Thm>,
     /// `decide_P : P(x) <-> Q(x)` tells how to work out a definition `P`
-    /// that cannot be computed as it stands, by the name of `P`.
+    /// that cannot be computed as it stands, by the name of `P`. For a
+    /// set `S`, `decide_in_S` does the same for `x in S`.
     methods: BTreeMap<Name, Thm>,
     /// `Nat.div_by` and `Nat.mod_by`, once a library has proved them.
     division: Lemmas,
@@ -100,6 +101,27 @@ pub fn is_ground(t: &Term) -> bool {
         }
     }
     t.is_closed() && walk(t)
+}
+
+/// Whether `t` is `pattern` with something for each of its variables,
+/// adding what they stand for.
+fn fits(pattern: &Term, t: &Term, types: &mut TypeSubst, values: &mut Vec<(Term, Term)>) -> bool {
+    match (pattern.view(), t.view()) {
+        (TermView::Free(_, ty), _) => {
+            if let Some((_, known)) = values.iter().find(|(var, _)| var == pattern) {
+                return known == t;
+            }
+            values.push((pattern.clone(), t.clone()));
+            Type::match_against(ty, t.ty(), types)
+        }
+        (TermView::App(f, x), TermView::App(g, y)) => {
+            fits(f, g, types, values) && fits(x, y, types, values)
+        }
+        (TermView::Const(c, ty), TermView::Const(d, want)) => {
+            c == d && Type::match_against(ty, want, types)
+        }
+        _ => false,
+    }
 }
 
 /// Extends `|- f = g` over the arguments: `|- f a b = g a b`.
@@ -383,24 +405,17 @@ impl Evaluator {
         }
     }
 
-    /// `|- P(args) = Q(args)` from the library's `decide_P`.
-    fn method(&self, name: &Name, ty: &Type, args: &[&Term]) -> Option<Thm> {
-        let method = self.methods.get(name)?;
-        let (generic, params) = method.concl().dest_eq()?.0.strip_app();
-        if generic.as_const()?.0 != name || params.len() != args.len() {
-            return None;
-        }
+    /// `|- t = u` from the library's `decide_P`, for a `t` that is `P` of
+    /// something.
+    fn method(&self, name: &str, t: &Term) -> Option<Thm> {
+        let method = self.methods.get(&Name::new(name))?;
         let mut types = TypeSubst::new();
-        if !Type::match_against(generic.ty(), ty, &mut types) {
+        if !fits(method.concl().dest_eq()?.0, t, &mut types, &mut Vec::new()) {
             return None;
         }
         let method = inst_type(method, &types);
-        let params = method.concl().dest_eq()?.0.strip_app().1;
-        let values: Vec<(Term, Term)> = params
-            .iter()
-            .zip(args)
-            .map(|(param, arg)| ((*param).clone(), (*arg).clone()))
-            .collect();
+        let mut values = Vec::new();
+        fits(method.concl().dest_eq()?.0, t, &mut types, &mut values);
         inst(&method, &values).ok()
     }
 
@@ -413,7 +428,7 @@ impl Evaluator {
             return over(first, &args[1..]).ok();
         }
         let (name, ty) = head.as_const()?;
-        if let Some(step) = self.method(name, ty, &args) {
+        if let Some(step) = self.method(name.as_str(), t) {
             return Some(step);
         }
         if let Some(definition) = self.definitions.get(name) {
@@ -726,6 +741,12 @@ impl Evaluator {
             let (head, args) = current.strip_app();
             if head.is_const_named(SET_OF) {
                 break;
+            }
+            if let Some((name, _)) = head.as_const() {
+                let step = both(mem, &member, &opened).ok()?;
+                if let Some(method) = self.method(&format!("in_{name}"), &rhs(&step)) {
+                    return self.then(trans(&step, &method).ok()?);
+                }
             }
             // A recursive function needs its argument in constructor form.
             let mut inputs = refl(head).ok()?;

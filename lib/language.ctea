@@ -1,0 +1,761 @@
+import set.ctea
+import list.ctea
+
+mode constructive
+
+-- Formal languages. A string over an alphabet `A` is a `List A`, so
+-- `[x, y, y]` is the string xyy and `[]` is the empty string. A language
+-- is a set of strings.
+
+-- The strings of length `n`.
+def Strings (A : Type) (n : Nat) : Set (List A) := { w : List A | length(w) = n }
+
+-- Every string of the first followed by every string of the second.
+def Concat (A : Type) (L M : Set (List A)) : Set (List A)
+  := { w : List A | exists u v : List A, w = append(u, v) /\ (u in L /\ v in M) }
+
+defrec Power (A : Type) (L : Set (List A)) (n : Nat) : Set (List A) on n
+| zero => {nil}
+| succ k => Concat(L, Power(L, k))
+
+-- Any number of strings of `L`, one after another.
+def Star (A : Type) (L : Set (List A)) : Set (List A)
+  := { w : List A | exists n : Nat, w in Power(L, n) }
+
+-- Regular expressions, as in `(x*y | zy*)*`, which is
+-- `star(alt(seq(star(char(x)), char(y)), seq(char(z), star(char(y)))))`.
+data Regex (A : Type)
+| nothing
+| lambda
+| char(A)
+| seq(Regex A, Regex A)
+| alt(Regex A, Regex A)
+| star(Regex A)
+
+-- The language a regular expression defines.
+defrec Language (A : Type) (r : Regex A) : Set (List A)
+| nothing => empty(List A)
+| lambda => {nil}
+| char a => {cons(a, nil)}
+| seq r s => Concat(Language(r), Language(s))
+| alt r s => union(Language(r), Language(s))
+| star r => Star(Language(r))
+
+def Matches (A : Type) (r : Regex A) (w : List A) : Prop := w in Language(r)
+
+-- The usual shorthands: `r+`, `r?`, `r{n}`, a character class such as
+-- `[0-9]`, and a string to be matched as it is.
+def plus (A : Type) (r : Regex A) : Regex A := seq(r, star(r))
+
+def optional (A : Type) (r : Regex A) : Regex A := alt(lambda, r)
+
+defrec times (A : Type) (r : Regex A) (n : Nat) : Regex A on n
+| zero => lambda
+| succ k => seq(r, times(r, k))
+
+defrec oneOf (A : Type) (l : List A) : Regex A on l
+| nil => nothing
+| cons a t => alt(char(a), oneOf(t))
+
+defrec text (A : Type) (l : List A) : Regex A on l
+| nil => lambda
+| cons a t => seq(char(a), text(t))
+
+defrec anyOf (A : Type) (l : List (Regex A)) : Regex A on l
+| nil => nothing
+| cons r t => alt(r, anyOf(t))
+
+defrec inOrder (A : Type) (l : List (Regex A)) : Regex A on l
+| nil => lambda
+| cons r t => seq(r, inOrder(t))
+
+-- Working with concatenation.
+theorem concat_intro (A : Type) (L M : Set (List A)) (u v : List A)
+  : u in L -> v in M -> append(u, v) in Concat(L, M) := by
+  intro hu
+  intro hv
+  exists u
+  exists v
+  split
+  refl
+  split
+  exact hu
+  exact hv
+
+theorem concat_assoc (A : Type) (L M N : Set (List A))
+  : Concat(Concat(L, M), N) = Concat(L, Concat(M, N)) := by
+  apply set_ext
+  intro w
+  split
+  intro h
+  obtain p c hp := h
+  obtain a b hq := hp.right.left
+  exists a
+  exists append(b, c)
+  split
+  rewrite -> hp.left
+  rewrite -> hq.left
+  exact append_assoc
+  split
+  exact hq.right.left
+  exact concat_intro hq.right.right hp.right.right
+  intro h
+  obtain a p hp := h
+  obtain b c hq := hp.right.right
+  exists append(a, b)
+  exists c
+  split
+  rewrite -> hp.left
+  rewrite -> hq.left
+  rewrite -> append_assoc
+  refl
+  split
+  exact concat_intro hp.right.left hq.right.left
+  exact hq.right.right
+
+theorem concat_empty_string_left (A : Type) (L : Set (List A)) : Concat({nil}, L) = L := by
+  apply set_ext
+  intro w
+  split
+  intro h
+  obtain a b hp := h
+  have ha : a = nil := by
+    exact hp.right.left
+  rewrite -> hp.left
+  rewrite -> ha
+  exact hp.right.right
+  intro h
+  exists nil
+  exists w
+  auto
+
+theorem concat_empty_string_right (A : Type) (L : Set (List A)) : Concat(L, {nil}) = L := by
+  apply set_ext
+  intro w
+  split
+  intro h
+  obtain a b hp := h
+  have hb : b = nil := by
+    exact hp.right.right
+  rewrite -> hp.left
+  rewrite -> hb
+  rewrite -> append_nil_right
+  exact hp.right.left
+  intro h
+  exists w
+  exists nil
+  split
+  rewrite -> append_nil_right
+  refl
+  auto
+
+theorem concat_union_left (A : Type) (L M N : Set (List A))
+  : Concat(union(L, M), N) = union(Concat(L, N), Concat(M, N)) := by
+  apply set_ext
+  intro w
+  auto
+
+theorem concat_union_right (A : Type) (L M N : Set (List A))
+  : Concat(L, union(M, N)) = union(Concat(L, M), Concat(L, N)) := by
+  apply set_ext
+  intro w
+  auto
+
+-- The star.
+theorem star_empty_string (A : Type) (L : Set (List A)) : nil in Star(L) := by
+  exists 0
+  simp
+  refl
+
+theorem star_step (A : Type) (L : Set (List A)) (u v : List A)
+  : u in L -> v in Star(L) -> append(u, v) in Star(L) := by
+  intro hu
+  intro hv
+  obtain n hn := hv
+  exists succ(n)
+  exact concat_intro hu hn
+
+theorem star_one (A : Type) (L : Set (List A)) (u : List A) : u in L -> u in Star(L) := by
+  intro hu
+  have h := star_step hu star_empty_string
+  rewrite -> append_nil_right at h
+  exact h
+
+theorem star_unfold (A : Type) (L : Set (List A)) : Star(L) = union({nil}, Concat(L, Star(L))) := by
+  apply set_ext
+  intro w
+  split
+  intro h
+  obtain n hn := h
+  cases n with
+  | zero =>
+      left
+      exact hn
+  | succ k =>
+      right
+      obtain u v huv := hn
+      exists u
+      exists v
+      split
+      exact huv.left
+      split
+      exact huv.right.left
+      exists k
+      exact huv.right.right
+  intro h
+  cases h with
+  | left none =>
+      have e : w = nil := by
+        exact none
+      rewrite -> e
+      exact star_empty_string
+  | right some =>
+      obtain u v huv := some
+      rewrite -> huv.left
+      exact star_step huv.right.left huv.right.right
+
+theorem star_append (A : Type) (L : Set (List A)) (v : List A)
+  : v in Star(L) -> forall (n : Nat) (u : List A), u in Power(L, n) -> append(u, v) in Star(L) := by
+  intro hv
+  intro n
+  induction n with
+  | zero =>
+      intro u
+      intro hu
+      have e : u = nil := by
+        exact hu
+      rewrite -> e
+      exact hv
+  | succ k ih =>
+      intro u
+      intro hu
+      obtain a b hab := hu
+      rewrite -> hab.left
+      rewrite -> append_assoc
+      exact star_step hab.right.left (ih b hab.right.right)
+
+theorem star_mono (A : Type) (L M : Set (List A)) : L subset M -> Star(L) subset Star(M) := by
+  intro h
+  intro w
+  intro hw
+  obtain n hn := hw
+  have go : forall (m : Nat) (u : List A), u in Power(L, m) -> u in Star(M) := by
+    intro m
+    induction m with
+    | zero =>
+        intro u
+        intro hu
+        exists 0
+        exact hu
+    | succ k ih =>
+        intro u
+        intro hu
+        obtain a b hab := hu
+        rewrite -> hab.left
+        exact star_step (h a hab.right.left) (ih b hab.right.right)
+  exact go n w hn
+
+theorem star_star (A : Type) (L : Set (List A)) : Star(Star(L)) = Star(L) := by
+  apply set_ext
+  intro w
+  split
+  intro h
+  obtain n hn := h
+  have go : forall (m : Nat) (u : List A), u in Power(Star(L), m) -> u in Star(L) := by
+    intro m
+    induction m with
+    | zero =>
+        intro u
+        intro hu
+        exists 0
+        exact hu
+    | succ k ih =>
+        intro u
+        intro hu
+        obtain a b hab := hu
+        rewrite -> hab.left
+        obtain j hj := hab.right.left
+        exact star_append (ih b hab.right.right) j a hj
+  exact go n w hn
+  exact star_one
+
+-- Every string of a star is empty or starts with a nonempty piece.
+theorem star_piece (A : Type) (L : Set (List A)) (n : Nat)
+  : forall w : List A, w in Power(L, n)
+    -> w = nil \/ (exists (a : A) (u v : List A), w = cons(a, append(u, v)) /\ (cons(a, u) in L /\ v in Star(L))) := by
+  induction n with
+  | zero =>
+      intro w
+      intro h
+      left
+      exact h
+  | succ k ih =>
+      intro w
+      intro h
+      obtain u v huv := h
+      cases u with
+      | nil =>
+          have e : w = v := by
+            rewrite -> huv.left
+            refl
+          rewrite all -> e
+          exact ih v huv.right.right
+      | cons a t =>
+          right
+          exists a
+          exists t
+          exists v
+          split
+          rewrite -> huv.left
+          refl
+          split
+          exact huv.right.left
+          exists k
+          exact huv.right.right
+
+-- Matching by computation. `Follow(r, k)` holds of the strings that begin
+-- with a match for `r` whose remainder satisfies `k`.
+defrec Next (A : Type) (a : A) (k : List A -> Prop) (w : List A) : Prop on w
+| nil => False
+| cons c t => c = a /\ k(t)
+
+-- Up to `n` rounds of `step`, each using up part of the string.
+defrec Rounds (A : Type) (step : (List A -> Prop) -> List A -> Prop) (k : List A -> Prop) (n : Nat) : List A -> Prop on n
+| zero => k
+| succ m => fun w : List A => k(w) \/ step(fun v : List A => length(v) < length(w) /\ Rounds(step, k, m)(v), w)
+
+defrec Follow (A : Type) (r : Regex A) : (List A -> Prop) -> List A -> Prop
+| nothing => fun (k : List A -> Prop) (w : List A) => False
+| lambda => fun (k : List A -> Prop) (w : List A) => k(w)
+| char a => fun (k : List A -> Prop) (w : List A) => Next(a, k, w)
+| seq r s => fun (k : List A -> Prop) (w : List A) => Follow(r)(Follow(s)(k), w)
+| alt r s => fun (k : List A -> Prop) (w : List A) => Follow(r)(k, w) \/ Follow(s)(k, w)
+| star r => fun (k : List A -> Prop) (w : List A) => Rounds(Follow(r), k, length(w))(w)
+
+-- What `Follow` should mean for a language `L`.
+def Follows (A : Type) (step : (List A -> Prop) -> List A -> Prop) (L : Set (List A)) : Prop
+  := forall (k : List A -> Prop) (w : List A), step(k, w) <-> (exists u v : List A, w = append(u, v) /\ (u in L /\ k(v)))
+
+theorem follows_elim (A : Type) (step : (List A -> Prop) -> List A -> Prop) (L : Set (List A)) (k : List A -> Prop) (w : List A)
+  : Follows(step, L) -> step(k, w) -> exists u v : List A, w = append(u, v) /\ (u in L /\ k(v)) := by
+  intro hs
+  have both := hs k w
+  exact both.left
+
+theorem follows_intro (A : Type) (step : (List A -> Prop) -> List A -> Prop) (L : Set (List A)) (k : List A -> Prop) (w u v : List A)
+  : Follows(step, L) -> w = append(u, v) -> u in L -> k(v) -> step(k, w) := by
+  intro hs
+  intro hw
+  intro hu
+  intro hv
+  have both := hs k w
+  apply both.right
+  exists u
+  exists v
+  split
+  exact hw
+  split
+  exact hu
+  exact hv
+
+theorem rounds_sound (A : Type) (step : (List A -> Prop) -> List A -> Prop) (L : Set (List A)) (k : List A -> Prop) (n : Nat)
+  : Follows(step, L) -> forall w : List A, Rounds(step, k, n)(w)
+    -> exists u v : List A, w = append(u, v) /\ (u in Star(L) /\ k(v)) := by
+  intro hs
+  induction n with
+  | zero =>
+      intro w
+      intro h
+      exists nil
+      exists w
+      split
+      refl
+      split
+      exact star_empty_string
+      exact h
+  | succ m ih =>
+      intro w
+      intro h
+      unfold Rounds at h
+      cases h with
+      | left done =>
+          exists nil
+          exists w
+          split
+          refl
+          split
+          exact star_empty_string
+          exact done
+      | right more =>
+          obtain u v huv := follows_elim hs more
+          obtain p q hpq := ih v huv.right.right.right
+          exists append(u, p)
+          exists q
+          split
+          rewrite -> huv.left
+          rewrite -> hpq.left
+          rewrite -> append_assoc
+          refl
+          split
+          exact star_step huv.right.left hpq.right.left
+          exact hpq.right.right
+
+theorem rounds_complete (A : Type) (step : (List A -> Prop) -> List A -> Prop) (L : Set (List A)) (k : List A -> Prop) (n : Nat)
+  : Follows(step, L) -> forall w u v : List A, length(w) <= n -> w = append(u, v) -> u in Star(L) -> k(v)
+    -> Rounds(step, k, n)(w) := by
+  intro hs
+  induction n with
+  | zero =>
+      intro w
+      intro u
+      intro v
+      intro short
+      intro hw
+      intro hu
+      intro hv
+      cases u with
+      | nil =>
+          rewrite -> hw
+          exact hv
+      | cons a t =>
+          exfalso
+          rewrite -> hw at short
+          simp at short
+          exact short
+  | succ m ih =>
+      intro w
+      intro u
+      intro v
+      intro short
+      intro hw
+      intro hu
+      intro hv
+      obtain j hj := hu
+      unfold Rounds
+      cases star_piece {n := j} u hj with
+      | left e =>
+          left
+          rewrite -> hw
+          rewrite -> e
+          exact hv
+      | right piece =>
+          right
+          obtain a p q hpq := piece
+          have whole : w = append(cons(a, p), append(q, v)) := by
+            rewrite -> hw
+            rewrite -> hpq.left
+            simp
+            rewrite -> append_assoc
+            refl
+          have size : length(w) = length(append(p, append(q, v))) + 1 := by
+            rewrite -> whole
+            refl
+          rewrite -> length_append at size
+          apply follows_intro {u := cons(a, p); v := append(q, v)} hs whole hpq.right.left
+          split
+          arith
+          apply ih append(q, v) q v
+          arith
+          refl
+          exact hpq.right.right
+          exact hv
+
+theorem follow_correct (A : Type) (r : Regex A) : Follows(Follow(r), Language(r)) := by
+  induction r with
+  | nothing =>
+      intro k
+      intro w
+      split
+      intro h
+      exfalso
+      exact h
+      intro h
+      obtain u v huv := h
+      exact huv.right.left
+  | lambda =>
+      intro k
+      intro w
+      split
+      intro h
+      exists nil
+      exists w
+      auto
+      intro h
+      obtain u v huv := h
+      have e : u = nil := by
+        exact huv.right.left
+      rewrite -> huv.left
+      rewrite -> e
+      exact huv.right.right
+  | char a =>
+      intro k
+      intro w
+      split
+      intro h
+      cases w with
+      | nil =>
+          exfalso
+          exact h
+      | cons c t =>
+          simp at h
+          exists cons(a, nil)
+          exists t
+          split
+          rewrite -> h.left
+          refl
+          split
+          simp
+          refl
+          exact h.right
+      intro h
+      obtain u v huv := h
+      have e : u = cons(a, nil) := by
+        exact huv.right.left
+      rewrite -> huv.left
+      rewrite -> e
+      simp
+      split
+      refl
+      exact huv.right.right
+  | seq x y hr hs =>
+      intro k
+      intro w
+      split
+      intro h
+      obtain u v huv := follows_elim hr h
+      obtain p q hpq := follows_elim hs huv.right.right
+      exists append(u, p)
+      exists q
+      split
+      rewrite -> huv.left
+      rewrite -> hpq.left
+      rewrite -> append_assoc
+      refl
+      split
+      exact concat_intro huv.right.left hpq.right.left
+      exact hpq.right.right
+      intro h
+      obtain p v hp := h
+      obtain a b hab := hp.right.left
+      have whole : w = append(a, append(b, v)) := by
+        rewrite -> hp.left
+        rewrite -> hab.left
+        exact append_assoc
+      apply follows_intro {u := a; v := append(b, v)} hr whole hab.right.left
+      have append_self : append(b, v) = append(b, v) := by
+        refl
+      apply follows_intro {k := k; u := b; v := v} hs append_self hab.right.right hp.right.right
+  | alt x y hr hs =>
+      intro k
+      intro w
+      split
+      intro h
+      unfold Follow at h
+      cases h with
+      | left one =>
+          obtain u v huv := follows_elim hr one
+          exists u
+          exists v
+          split
+          exact huv.left
+          split
+          left
+          exact huv.right.left
+          exact huv.right.right
+      | right two =>
+          obtain u v huv := follows_elim hs two
+          exists u
+          exists v
+          split
+          exact huv.left
+          split
+          right
+          exact huv.right.left
+          exact huv.right.right
+      intro h
+      obtain u v huv := h
+      unfold Follow
+      cases huv.right.left with
+      | left one =>
+          left
+          exact follows_intro hr huv.left one huv.right.right
+      | right two =>
+          right
+          exact follows_intro hs huv.left two huv.right.right
+  | star x hr =>
+      intro k
+      intro w
+      split
+      intro h
+      exact rounds_sound hr w h
+      intro h
+      obtain u v huv := h
+      exact rounds_complete hr w u v Nat.arith_le_self huv.left huv.right.left huv.right.right
+
+defrec IsNil (A : Type) (w : List A) : Prop
+| nil => True
+| cons a t => False
+
+-- So `decide` settles whether a string matches.
+theorem decide_in_Language (A : Type) (w : List A) (r : Regex A)
+  : w in Language(r) <-> Follow(r)(fun v : List A => IsNil(v), w) := by
+  split
+  intro h
+  have whole : w = append(w, nil) := by
+    rewrite -> append_nil_right
+    refl
+  apply follows_intro {u := w; v := nil} follow_correct whole h
+  trivial
+  intro h
+  obtain u v huv := follows_elim follow_correct h
+  cases v with
+  | nil =>
+      rewrite -> huv.left
+      rewrite -> append_nil_right
+      exact huv.right.left
+  | cons a t =>
+      exfalso
+      exact huv.right.right
+
+-- A question about every string of one length is a finite one when the
+-- alphabet is: `rewrite -> every_string`, then `decide`.
+defrec EveryString (A : Type) (n : Nat) (P : List A -> Prop) : Prop on n
+| zero => P(nil)
+| succ k => forall a : A, EveryString(k, fun w : List A => P(cons(a, w)))
+
+theorem every_string (A : Type) (n : Nat) (P : List A -> Prop)
+  : (forall w : List A, length(w) = n -> P(w)) <-> EveryString(n, P) := by
+  have go : forall Q : List A -> Prop, (forall w : List A, length(w) = n -> Q(w)) <-> EveryString(n, Q) := by
+    induction n with
+    | zero =>
+        intro Q
+        split
+        intro h
+        apply h
+        refl
+        intro h
+        intro w
+        intro hw
+        cases w with
+        | nil =>
+            exact h
+        | cons a t =>
+            exfalso
+            simp at hw
+            exact hw
+    | succ k ih =>
+        intro Q
+        unfold EveryString
+        split
+        intro h
+        intro a
+        have use := ih (fun w : List A => Q(cons(a, w)))
+        apply use.left
+        intro w
+        intro hw
+        apply h
+        simp
+        exact hw
+        intro h
+        intro w
+        intro hw
+        cases w with
+        | nil =>
+            exfalso
+            simp at hw
+            exact hw
+        | cons a t =>
+            have use := ih (fun w : List A => Q(cons(a, w)))
+            simp at hw
+            exact use.right (h a) t hw
+  exact go P
+
+defrec EveryStringUpTo (A : Type) (n : Nat) (P : List A -> Prop) : Prop on n
+| zero => P(nil)
+| succ k => EveryStringUpTo(k, P) /\ EveryString(succ(k), P)
+
+theorem every_string_up_to (A : Type) (n : Nat) (P : List A -> Prop)
+  : (forall w : List A, length(w) <= n -> P(w)) <-> EveryStringUpTo(n, P) := by
+  induction n with
+  | zero =>
+      split
+      intro h
+      apply h
+      decide
+      intro h
+      intro w
+      intro hw
+      cases w with
+      | nil =>
+          exact h
+      | cons a t =>
+          exfalso
+          simp at hw
+          exact hw
+  | succ k ih =>
+      unfold EveryStringUpTo
+      split
+      intro h
+      split
+      apply ih.left
+      intro w
+      intro hw
+      apply h
+      arith
+      rewrite <- every_string
+      intro w
+      intro hw
+      apply h
+      arith
+      intro h
+      intro w
+      intro hw
+      have size : length(w) <= k \/ length(w) = succ(k) := by
+        arith
+      cases size with
+      | left short =>
+          exact ih.right h.left w short
+      | right full =>
+          have all := h.right
+          rewrite <- every_string at all
+          exact all w full
+
+-- The same for a question about each string on a list.
+defrec EveryListed (A : Type) (l : List A) (P : A -> Prop) : Prop on l
+| nil => True
+| cons a t => P(a) /\ EveryListed(t, P)
+
+theorem every_listed (A : Type) (l : List A) (P : A -> Prop)
+  : (forall a : A, elem(a, l) -> P(a)) <-> EveryListed(l, P) := by
+  induction l with
+  | nil =>
+      split
+      intro h
+      trivial
+      intro h
+      intro a
+      intro ha
+      exfalso
+      exact ha
+  | cons c t ih =>
+      unfold EveryListed
+      split
+      intro h
+      split
+      apply h
+      exact elem_head
+      apply ih.left
+      intro a
+      intro ha
+      apply h
+      exact elem_tail ha
+      intro h
+      intro a
+      intro ha
+      simp at ha
+      cases ha with
+      | left same =>
+          rewrite -> same
+          exact h.left
+      | right later =>
+          exact ih.right h.right a later

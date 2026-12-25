@@ -41,4 +41,5 @@ docs/book/code/ch08-examples.ctea
 examples/graphs.ctea
 examples/multigraphs.ctea
 examples/combinatorics.ctea
+examples/languages.ctea
 examples/integers.ctea

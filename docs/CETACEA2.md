@@ -432,6 +432,30 @@ and `card_remainders` counts them.
 `examples/integers.ctea` ends with Euclid's proof that there is always a
 larger prime.
 
+### Languages and regular expressions
+
+In `std/language.ctea` a string over an alphabet `A` is a `List A`, so
+`[a, b, b]` is abb and `[]` is the empty string, and a language is a
+`Set (List A)`.
+
+| Name | Meaning |
+| --- | --- |
+| `Strings(n)` | the strings of length `n` |
+| `Concat(L, M)`, `Power(L, n)`, `Star(L)` | concatenation, `n` pieces, any number of pieces |
+| `Regex A` | `nothing`, `lambda`, `char(a)`, `seq(r, s)`, `alt(r, s)`, `star(r)` |
+| `plus(r)`, `optional(r)`, `times(r, n)` | `r+`, `r?`, `r{n}` |
+| `oneOf([a, b])`, `text([a, b])` | a character class, a fixed string |
+| `anyOf([r, s, t])`, `inOrder([r, s, t])` | several alternatives, several parts in a row |
+| `Language(r)`, `Matches(r, w)` | the language of `r`, and `w in Language(r)` |
+
+`decide` settles `w in Language(r)` either way for a particular string
+and expression. To prove something about every string of one length, use
+`rewrite -> every_string` (or `every_string_up_to`) and then `decide`;
+`every_listed` does the same for the strings on a list. The laws of
+concatenation and star are there as equations between languages
+(`concat_assoc`, `concat_union_left`, `star_unfold`, `star_star`).
+`examples/languages.ctea` shows all of this.
+
 ### Graphs
 
 There are two versions. `graph` is the light one, where a graph is only
@@ -571,7 +595,8 @@ A definition with a quantifier over all of `Nat` or `Int` cannot be run
 as it stands. A library can say how to compute it with a theorem named
 `decide_` and then the name of the definition. `decide_Prime` proves that
 `Prime(p)` is the same as finding no divisor by trial, and because of it
-`decide` proves `Prime(97)` and `not Divides(17, 222)`.
+`decide` proves `Prime(97)` and `not Divides(17, 222)`. For a set `S`, a
+theorem named `decide_in_S` says how to compute `x in S`.
 
 When it cannot evaluate the goal it says why: a quantifier over a type
 with no fixed list of values (`Nat`, `List A`), or a variable whose
