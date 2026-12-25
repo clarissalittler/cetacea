@@ -292,19 +292,9 @@ impl<'a> ProofCtx<'a> {
                 }
             }
             if let Some(pred) = concl.dest_forall() {
-                let TermView::Lam(binder, ty, body) = pred.view() else {
+                let TermView::Lam(binder, ty, _) = pred.view() else {
                     unreachable!();
                 };
-                // `h hx` for `h : ∀ x, P(x) → Q(x)`, or `h : A ⊆ B`: the
-                // proof says which `x` is meant.
-                if matches!(kind, ArgKind::Proof(_)) && under_foralls(body).dest_imp().is_some() {
-                    let meta = self
-                        .subst
-                        .fresh_meta(binder.as_str(), self.subst.apply_type(ty));
-                    let applied = self.subst.apply_thm(&thm).map_err(kernel(span))?;
-                    thm = forall_elim(&applied, &meta).map_err(kernel(span))?;
-                    continue;
-                }
                 return match kind {
                     ArgKind::Term(expr) => {
                         let ty = self.subst.apply_type(ty);
@@ -516,15 +506,6 @@ impl<'a> ProofCtx<'a> {
         }
         Ok(thm)
     }
-}
-
-/// The body of `∀ x y, body`, with its bound variables left loose.
-fn under_foralls(body: &Term) -> &Term {
-    let mut body = body;
-    while let Some(TermView::Lam(_, _, inner)) = body.dest_forall().map(Term::view) {
-        body = inner;
-    }
-    body
 }
 
 /// `?P.12` prints as `?P`.

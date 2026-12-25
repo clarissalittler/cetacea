@@ -13,14 +13,15 @@ theorem: sub_use (A B : Set Obj) (x : Obj) (h : A ⊆ B) (hx : x ∈ A) : x ∈ 
 
 `A ⊆ B` means `∀ x : Obj, x ∈ A → x ∈ B`: everything in `A` is also in `B`.
 
-So `h` is a machine. Give it a proof that something is in `A`, and it returns a
-proof that the same thing is in `B`.
+So `h` is a machine with two inputs, as in For All. Tell it which element you
+mean, and then give it the proof that this element is in `A`. It returns a proof
+that the same element is in `B`.
 
 ### hint
-`exact h hx`
+`exact h x hx`
 
 ### done
-You could also write `h x hx`, or `apply h`. They all mean the same.
+You could also write `apply h` and then `exact hx`.
 
 ## sub_two: Twice
 theorem: sub_two (A B C : Set Obj) (x : Obj) (h1 : A ⊆ B) (h2 : B ⊆ C) (hx : x ∈ A) : x ∈ C
@@ -28,10 +29,10 @@ theorem: sub_two (A B C : Set Obj) (x : Obj) (h1 : A ⊆ B) (h2 : B ⊆ C) (hx :
 Follow the element from `A` to `B` to `C`.
 
 ### hint
-`have hB := h1 hx` is one step.
+`have hB := h1 x hx` is one step.
 
 ### done
-In one line it is `exact h2 (h1 hx)`.
+In one line it is `exact h2 x (h1 x hx)`.
 
 ## sub_refl: A set inside itself
 theorem: sub_refl (A : Set Obj) : A ⊆ A

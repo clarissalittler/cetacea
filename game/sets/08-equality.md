@@ -142,7 +142,7 @@ Take `x` in `A`. Then `x` is in `A ∪ C`, and `h1` tells you something.
 ### hint
 `have h3 : x ∈ A ∪ C` gives you a new goal, and after that you have `h3`.
 ### hint
-`cases h1 h3`. If `x` is in `B`, you are finished. If it is in `C`, then `x` is
+`cases h1 x h3`. If `x` is in `B`, you are finished. If it is in `C`, then `x` is
 in `A ∩ C`, and `h2` helps.
 
 ### done

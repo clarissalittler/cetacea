@@ -55,7 +55,7 @@ subset of `B`.
 ### hint
 Assume the opposite: `intro h`.
 ### hint
-`h h1` is a proof of `x ∈ B`.
+`h x h1` is a proof of `x ∈ B`.
 
 ### done
 It is `some_not` again: one exception refutes a ∀.

@@ -448,14 +448,14 @@ error: docs/book/code/ch06-mistakes.ctea:35: theorem `subset_flip` failed: canno
   note: h : A subset B
   note: hx : x in B
   note: target: x in A
+  note: the statement is false when 1 is the only object; A = ∅; B = {1}. No proof can close it; check the statement itself.
 ```
 
 The hypothesis concludes *in B*; the goal wants *in A*; `apply` won't
-bridge them. Note what's missing, though: no countermodel note. The
-checker now searches small first-order worlds, but set membership and
-subset formulas are outside that fragment, so this one still reports
-the local dead end and leaves the verdict to you. The statement is
-indeed false: take `A` empty and `B` not.
+bridge them. Read the last note, too: the checker tried the statement
+with one object, `A` empty and `B` not, and found it false. No amount
+of care with `apply` will prove a false statement, so the thing to fix
+is the statement.
 
 **Mistake 4: an element is not a one-element set.**
 

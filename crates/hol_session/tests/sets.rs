@@ -100,7 +100,7 @@ fn split_proves_a_set_equation_by_two_inclusions() {
   intro x hx
   split
   exact hx
-  exact h hx
+  exact h x hx
 
 theorem pairs (A : Set Obj) (B : Set Obj) (h : B = ∅) : A × B = ∅ := by
   rewrite h
@@ -116,41 +116,12 @@ theorem pairs (A : Set Obj) (B : Set Obj) (h : B = ∅) : A × B = ∅ := by
 }
 
 #[test]
-fn a_membership_proof_says_which_element_is_meant() {
-    accepts(
-        "theorem inclusion (A B C : Set Obj) (h : A ⊆ B) (h2 : B ⊆ C) : A ⊆ C := by
-  intro x hx
-  exact h2 (h hx)
-
-theorem family (F G : Set (Set Obj)) (A : Set Obj) (h : A ∈ F) (hFG : F ⊆ G) : ⋂G ⊆ A := by
-  intro x hx
-  exact hx (hFG h)
-
-theorem predicates (P Q : Obj -> Prop) (h : ∀ x : Obj, P(x) → Q(x)) (a : Obj) (ha : P(a)) : Q(a) := by
-  exact h ha
-",
-    );
-    // Nothing in a proof of P(a) says what x is here.
-    let result = check(
-        "theorem t (P Q : Obj -> Prop) (a : Obj) (h : ∀ x : Obj, Q(x)) (ha : P(a)) : Q(a) := by\n  exact h ha\n",
-        true,
-    );
-    assert!(
-        result.diagnostics[0]
-            .message
-            .contains("expected a term for the variable `x`"),
-        "{:?}",
-        result.diagnostics
-    );
-}
-
-#[test]
 fn sets_in_symbols_can_be_arguments() {
     accepts(
         "theorem t (F : Set (Set Obj)) (A B : Set Obj) (h : ∀ S : Set Obj, S ⊆ A ∩ S) : Aᶜ ⊆ A ∧ ⋃F ⊆ A ∧ (A ∩ B)ᶜ ⊆ A ∧ ∅ ⊆ A := by
   have g : ∀ S : Set Obj, S ⊆ A := by
     intro S x hx
-    exact (h S hx).left
+    exact (h S x hx).left
   split
   exact g Aᶜ
   split

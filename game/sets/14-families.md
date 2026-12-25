@@ -1,5 +1,5 @@
 # families: Family Reunion
-needs: big_intersection, big_union, complement
+needs: big_union, complement
 
 This last world has everything in it: families, complements, and both quantifiers.
 The levels are longer, so it helps to work out the idea on paper before you type.
@@ -36,7 +36,7 @@ First direction: `by_contra hn`, and then `apply hx`. Now you have to show that
 `intro S hS`, `by_contra hS2`, `apply hn`, `exists Sᶜ`. You need `compl_twice`
 again.
 ### hint
-Second direction: `obtain S hS := hx`, `intro hI`. Then `hI hS.left` is a proof of
+Second direction: `obtain S hS := hx`, `intro hI`. Then `hI Sᶜ hS.left` is a proof of
 `x ∈ Sᶜ`.
 
 ### done
@@ -101,7 +101,7 @@ Take the set `S` in `F` that `x` is in. Either `S` is in `G` or it isn't:
 If `S` is not in `G`, then `x ∈ ⋃(F ∩ Gᶜ)`, and `h` says that `x` is in no set of
 `G`. But it is in one.
 ### hint
-State it: `have h2 : x ∈ ⋃(F ∩ Gᶜ)`. After that, `(h h2).right hx.right` is a
+State it: `have h2 : x ∈ ⋃(F ∩ Gᶜ)`. After that, `(h x h2).right hx.right` is a
 proof of `False`. Give it a name with `have` and use `contradiction`.
 
 ### done

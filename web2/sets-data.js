@@ -394,7 +394,7 @@ export const GAME = {
       "`h a` is a proof of `P(a) → Q(a)`.",
       "`exact h a ha`"
      ],
-     "done": "You may leave the object out and write `h ha`. The proof `ha` is about `a`, so\nCetacea can tell which object you mean. `apply h` works too.",
+     "done": "`apply h` works too. Then you don't have to name the object, because Cetacea can\ntell from the goal which one you mean.",
      "available": {
       "tactics": [
        "exact",
@@ -1463,11 +1463,11 @@ export const GAME = {
      "tactics": [],
      "theorems": [],
      "locks": [],
-     "intro": "`A ⊆ B` means `∀ x : Obj, x ∈ A → x ∈ B`: everything in `A` is also in `B`.\n\nSo `h` is a machine. Give it a proof that something is in `A`, and it returns a\nproof that the same thing is in `B`.",
+     "intro": "`A ⊆ B` means `∀ x : Obj, x ∈ A → x ∈ B`: everything in `A` is also in `B`.\n\nSo `h` is a machine with two inputs, as in For All. Tell it which element you\nmean, and then give it the proof that this element is in `A`. It returns a proof\nthat the same element is in `B`.",
      "hints": [
-      "`exact h hx`"
+      "`exact h x hx`"
      ],
-     "done": "You could also write `h x hx`, or `apply h`. They all mean the same.",
+     "done": "You could also write `apply h` and then `exact hx`.",
      "available": {
       "tactics": [
        "exact",
@@ -1511,9 +1511,9 @@ export const GAME = {
      "locks": [],
      "intro": "Follow the element from `A` to `B` to `C`.",
      "hints": [
-      "`have hB := h1 hx` is one step."
+      "`have hB := h1 x hx` is one step."
      ],
-     "done": "In one line it is `exact h2 (h1 hx)`.",
+     "done": "In one line it is `exact h2 x (h1 x hx)`.",
      "available": {
       "tactics": [
        "exact",
@@ -1926,8 +1926,8 @@ export const GAME = {
      "locks": [],
      "intro": "`h.left` will not work here, because `h` is not an \"and\". It says something about\n*every* element of `C`. Get an element first.",
      "hints": [
-      "`intro x hx`. Then `h hx` is a proof of `x ∈ A ∩ B`.",
-      "`exact (h hx).left`"
+      "`intro x hx`. Then `h x hx` is a proof of `x ∈ A ∩ B`.",
+      "`exact (h x hx).left`"
      ],
      "done": "A ⊆ is a promise about elements. You always need an element to use it on.",
      "available": {
@@ -2947,7 +2947,7 @@ export const GAME = {
      "hints": [
       "Take `x` in `A`. Then `x` is in `A ∪ C`, and `h1` tells you something.",
       "`have h3 : x ∈ A ∪ C` gives you a new goal, and after that you have `h3`.",
-      "`cases h1 h3`. If `x` is in `B`, you are finished. If it is in `C`, then `x` is\nin `A ∩ C`, and `h2` helps."
+      "`cases h1 x h3`. If `x` is in `B`, you are finished. If it is in `C`, then `x` is\nin `A ∩ C`, and `h2` helps."
      ],
      "done": "`have` with a statement is a way to say \"first I will show that…\".",
      "available": {
@@ -3312,7 +3312,7 @@ export const GAME = {
      "intro": "One element of `A` that is missing from `B` is enough to show that `A` isn't a\nsubset of `B`.",
      "hints": [
       "Assume the opposite: `intro h`.",
-      "`h h1` is a proof of `x ∈ B`."
+      "`h x h1` is a proof of `x ∈ B`."
      ],
      "done": "It is `some_not` again: one exception refutes a ∀.",
      "available": {
@@ -4381,7 +4381,7 @@ export const GAME = {
      "intro": "An arbitrary element of `A × B` is a pair, but it comes to you with a single\nname: `intro p hp`. Its two parts are written `fst(p)` and `snd(p)`. So\n`p ∈ A × B` means `fst(p) ∈ A ∧ snd(p) ∈ B`.",
      "hints": [
       "`intro p hp`, then `split`.",
-      "`hp.left` is a proof of `fst(p) ∈ A`, and `h1` takes it to `C`."
+      "`hp.left` is a proof of `fst(p) ∈ A`, so `h1 fst(p) hp.left` proves the first half."
      ],
      "done": "On paper you would write \"Let `(a, b) ∈ A × B`\" and name the two parts right\naway.",
      "available": {
@@ -4684,7 +4684,7 @@ export const GAME = {
   },
   {
    "id": "big_intersection",
-   "title": "Families: In All of Them",
+   "title": "Big Intersections",
    "needs": [
     "equality",
     "exists"
@@ -4701,7 +4701,7 @@ export const GAME = {
      "intro": "`A` is one of the sets in the family. If `x` is in all of them, then it is in `A`.",
      "hints": [
       "`intro x hx`. Now `hx` is a machine that takes a set and a proof that the set is\nin `F`.",
-      "`exact hx A h`, or shorter `exact hx h`."
+      "`exact hx A h`"
      ],
      "done": "This is `inter_sub` for families.",
      "available": {
@@ -5136,7 +5136,7 @@ export const GAME = {
      "hints": [
       "`intro x hx`, then `by_cases hA : x ∈ A`. The first goal is easy.",
       "If `x` is not in `A`, go `right` and take a set `S` in `F` with `intro S hS`.",
-      "`have h2 := hx (h S hS)` tells you that `x ∈ A ∪ S`. One of the two cases is\nimpossible."
+      "`have h2 := hx (A ∪ S) (h S hS)` tells you that `x ∈ A ∪ S`. One of the two cases is\nimpossible."
      ],
      "done": "You can't choose between `left` and `right` before you know whether `x` is in\n`A`. That is what `by_cases` is for.",
      "available": {
@@ -5220,10 +5220,9 @@ export const GAME = {
   },
   {
    "id": "big_union",
-   "title": "Families: In Some of Them",
+   "title": "Big Unions",
    "needs": [
-    "equality",
-    "exists"
+    "big_intersection"
    ],
    "intro": "`⋃F` is the set of the objects that are in *at least one* set of the family:\n\n    x ∈ ⋃F   means   ∃ S : Set Obj, S ∈ F ∧ x ∈ S\n\nSo to prove `x ∈ ⋃F` you name a set, and to use it you `obtain` one.",
    "levels": [
@@ -5253,91 +5252,8 @@ export const GAME = {
        "exists",
        "obtain",
        "rewrite",
-       "refl"
-      ],
-      "theorems": [],
-      "levels": [
-       "wire_exact",
-       "wire_apply",
-       "wire_backwards",
-       "wire_forwards",
-       "wire_intro",
-       "wire_split",
-       "wire_or",
-       "wire_cases",
-       "wire_not",
-       "wire_contradiction",
-       "all_one",
-       "all_imp_one",
-       "all_twice",
-       "all_intro",
-       "all_left",
-       "all_imp_all",
-       "all_swap",
-       "some_one",
-       "some_same",
-       "some_from_all",
-       "some_left",
-       "some_imp",
-       "some_or",
-       "some_swap",
-       "sub_use",
-       "sub_two",
-       "sub_refl",
-       "sub_trans",
-       "sub_builder",
-       "inter_left",
-       "inter_flip",
-       "inter_sub",
-       "sub_inter",
-       "sub_of_sub_inter",
-       "inter_mono",
-       "union_mem",
-       "union_flip",
-       "sub_union",
-       "union_sub",
-       "inter_sub_union",
-       "eq_use",
-       "inter_swap",
-       "union_swap",
-       "inter_regroup",
-       "union_regroup",
-       "inter_absorb",
-       "union_absorb",
-       "inter_over_union",
-       "union_over_inter",
-       "eq_squeeze"
-      ]
-     }
-    },
-    {
-     "id": "sub_big_union",
-     "title": "Bigger than each one",
-     "statement": "sub_big_union (F : Set (Set Obj)) (A : Set Obj) (h : A ∈ F) : A ⊆ ⋃F",
-     "tactics": [],
-     "theorems": [],
-     "locks": [],
-     "intro": "If `x` is in one of the sets of the family, then it is in the big union.",
-     "hints": [
-      "`intro x hx`. Then name the set that `x` is in: `exists A`.",
-      "What is left is an \"and\", so `split`."
-     ],
-     "done": "Compare `big_inter_sub`: the big intersection is inside every set, and the big\nunion contains every set.",
-     "available": {
-      "tactics": [
-       "exact",
-       "apply",
-       "have",
-       "intro",
-       "split",
-       "left",
-       "right",
-       "cases",
-       "contradiction",
-       "exists",
-       "obtain",
-       "rewrite",
-       "refl"
+       "refl",
+       "by_cases"
       ],
       "theorems": [],
       "levels": [
@@ -5391,6 +5307,103 @@ export const GAME = {
        "inter_over_union",
        "union_over_inter",
        "eq_squeeze",
+       "big_inter_sub",
+       "big_inter_mono",
+       "big_inter_pair",
+       "big_inter_union",
+       "sub_big_inter",
+       "big_inter_shift"
+      ]
+     }
+    },
+    {
+     "id": "sub_big_union",
+     "title": "Bigger than each one",
+     "statement": "sub_big_union (F : Set (Set Obj)) (A : Set Obj) (h : A ∈ F) : A ⊆ ⋃F",
+     "tactics": [],
+     "theorems": [],
+     "locks": [],
+     "intro": "If `x` is in one of the sets of the family, then it is in the big union.",
+     "hints": [
+      "`intro x hx`. Then name the set that `x` is in: `exists A`.",
+      "What is left is an \"and\", so `split`."
+     ],
+     "done": "Compare `big_inter_sub`: the big intersection is inside every set, and the big\nunion contains every set.",
+     "available": {
+      "tactics": [
+       "exact",
+       "apply",
+       "have",
+       "intro",
+       "split",
+       "left",
+       "right",
+       "cases",
+       "contradiction",
+       "exists",
+       "obtain",
+       "rewrite",
+       "refl",
+       "by_cases"
+      ],
+      "theorems": [],
+      "levels": [
+       "wire_exact",
+       "wire_apply",
+       "wire_backwards",
+       "wire_forwards",
+       "wire_intro",
+       "wire_split",
+       "wire_or",
+       "wire_cases",
+       "wire_not",
+       "wire_contradiction",
+       "all_one",
+       "all_imp_one",
+       "all_twice",
+       "all_intro",
+       "all_left",
+       "all_imp_all",
+       "all_swap",
+       "some_one",
+       "some_same",
+       "some_from_all",
+       "some_left",
+       "some_imp",
+       "some_or",
+       "some_swap",
+       "sub_use",
+       "sub_two",
+       "sub_refl",
+       "sub_trans",
+       "sub_builder",
+       "inter_left",
+       "inter_flip",
+       "inter_sub",
+       "sub_inter",
+       "sub_of_sub_inter",
+       "inter_mono",
+       "union_mem",
+       "union_flip",
+       "sub_union",
+       "union_sub",
+       "inter_sub_union",
+       "eq_use",
+       "inter_swap",
+       "union_swap",
+       "inter_regroup",
+       "union_regroup",
+       "inter_absorb",
+       "union_absorb",
+       "inter_over_union",
+       "union_over_inter",
+       "eq_squeeze",
+       "big_inter_sub",
+       "big_inter_mono",
+       "big_inter_pair",
+       "big_inter_union",
+       "sub_big_inter",
+       "big_inter_shift",
        "some_subset"
       ]
      }
@@ -5422,7 +5435,8 @@ export const GAME = {
        "exists",
        "obtain",
        "rewrite",
-       "refl"
+       "refl",
+       "by_cases"
       ],
       "theorems": [],
       "levels": [
@@ -5476,6 +5490,12 @@ export const GAME = {
        "inter_over_union",
        "union_over_inter",
        "eq_squeeze",
+       "big_inter_sub",
+       "big_inter_mono",
+       "big_inter_pair",
+       "big_inter_union",
+       "sub_big_inter",
+       "big_inter_shift",
        "some_subset",
        "sub_big_union"
       ]
@@ -5509,7 +5529,8 @@ export const GAME = {
        "exists",
        "obtain",
        "rewrite",
-       "refl"
+       "refl",
+       "by_cases"
       ],
       "theorems": [],
       "levels": [
@@ -5563,6 +5584,12 @@ export const GAME = {
        "inter_over_union",
        "union_over_inter",
        "eq_squeeze",
+       "big_inter_sub",
+       "big_inter_mono",
+       "big_inter_pair",
+       "big_inter_union",
+       "sub_big_inter",
+       "big_inter_shift",
        "some_subset",
        "sub_big_union",
        "big_union_mono"
@@ -5596,7 +5623,8 @@ export const GAME = {
        "exists",
        "obtain",
        "rewrite",
-       "refl"
+       "refl",
+       "by_cases"
       ],
       "theorems": [],
       "levels": [
@@ -5650,6 +5678,12 @@ export const GAME = {
        "inter_over_union",
        "union_over_inter",
        "eq_squeeze",
+       "big_inter_sub",
+       "big_inter_mono",
+       "big_inter_pair",
+       "big_inter_union",
+       "sub_big_inter",
+       "big_inter_shift",
        "some_subset",
        "sub_big_union",
        "big_union_mono",
@@ -5684,7 +5718,8 @@ export const GAME = {
        "exists",
        "obtain",
        "rewrite",
-       "refl"
+       "refl",
+       "by_cases"
       ],
       "theorems": [],
       "levels": [
@@ -5738,6 +5773,12 @@ export const GAME = {
        "inter_over_union",
        "union_over_inter",
        "eq_squeeze",
+       "big_inter_sub",
+       "big_inter_mono",
+       "big_inter_pair",
+       "big_inter_union",
+       "sub_big_inter",
+       "big_inter_shift",
        "some_subset",
        "sub_big_union",
        "big_union_mono",
@@ -5774,7 +5815,8 @@ export const GAME = {
        "exists",
        "obtain",
        "rewrite",
-       "refl"
+       "refl",
+       "by_cases"
       ],
       "theorems": [],
       "levels": [
@@ -5828,6 +5870,12 @@ export const GAME = {
        "inter_over_union",
        "union_over_inter",
        "eq_squeeze",
+       "big_inter_sub",
+       "big_inter_mono",
+       "big_inter_pair",
+       "big_inter_union",
+       "sub_big_inter",
+       "big_inter_shift",
        "some_subset",
        "sub_big_union",
        "big_union_mono",
@@ -5843,7 +5891,6 @@ export const GAME = {
    "id": "families",
    "title": "Family Reunion",
    "needs": [
-    "big_intersection",
     "big_union",
     "complement"
    ],
@@ -5976,7 +6023,7 @@ export const GAME = {
      "hints": [
       "First direction: `by_contra hn`, and then `apply hx`. Now you have to show that\n`x` is in every set of `F`, and `hn` says that there is no exception.",
       "`intro S hS`, `by_contra hS2`, `apply hn`, `exists Sᶜ`. You need `compl_twice`\nagain.",
-      "Second direction: `obtain S hS := hx`, `intro hI`. Then `hI hS.left` is a proof of\n`x ∈ Sᶜ`."
+      "Second direction: `obtain S hS := hx`, `intro hI`. Then `hI Sᶜ hS.left` is a proof of\n`x ∈ Sᶜ`."
      ],
      "done": "Compare `not_all` from the quantifier worlds. It is the same argument.",
      "available": {
@@ -6448,7 +6495,7 @@ export const GAME = {
      "hints": [
       "Take the set `S` in `F` that `x` is in. Either `S` is in `G` or it isn't:\n`by_cases hG : S ∈ G`.",
       "If `S` is not in `G`, then `x ∈ ⋃(F ∩ Gᶜ)`, and `h` says that `x` is in no set of\n`G`. But it is in one.",
-      "State it: `have h2 : x ∈ ⋃(F ∩ Gᶜ)`. After that, `(h h2).right hx.right` is a\nproof of `False`. Give it a name with `have` and use `contradiction`."
+      "State it: `have h2 : x ∈ ⋃(F ∩ Gᶜ)`. After that, `(h x h2).right hx.right` is a\nproof of `False`. Give it a name with `have` and use `contradiction`."
      ],
      "done": "You never needed to look at the set in `G` that contains `x`. It was enough to\nknow that there is one.",
      "available": {

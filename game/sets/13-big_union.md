@@ -1,5 +1,5 @@
-# big_union: Families: In Some of Them
-needs: equality, exists
+# big_union: Big Unions
+needs: big_intersection
 
 `⋃F` is the set of the objects that are in *at least one* set of the family:
 

@@ -35,8 +35,8 @@ Give `h` the object first and then the proof: `h a ha`.
 `exact h a ha`
 
 ### done
-You may leave the object out and write `h ha`. The proof `ha` is about `a`, so
-Cetacea can tell which object you mean. `apply h` works too.
+`apply h` works too. Then you don't have to name the object, because Cetacea can
+tell from the goal which one you mean.
 
 ## all_twice: Two at once
 theorem: all_twice (R : Obj → Obj → Prop) (a b : Obj) (h : ∀ x y : Obj, R(x, y)) : R(a, b) ∧ R(b, a)

@@ -3,16 +3,20 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Number Worlds · Cetacea</title>
+    <title>Proof games · Cetacea</title>
     <link rel="stylesheet" href="./styles.css" />
     <link rel="stylesheet" href="./game.css" />
   </head>
   <body>
     <header class="topbar">
-      <a class="brand" href="#"><span class="brand-mark" aria-hidden="true">C</span>Number Worlds</a>
+      <span class="brand"><span class="brand-mark" aria-hidden="true">C</span></span>
+      <nav class="games" aria-label="Games">
+        <a id="setsGame" href="#sets">Logic and Sets</a>
+        <a id="numbersGame" href="#numbers">Numbers</a>
+      </nav>
       <span id="score" class="meta"></span>
-      <nav aria-label="Game">
-        <a href="#">Map</a>
+      <nav aria-label="This game">
+        <a id="map" href="#">Map</a>
         <button id="openButton" title="Load proofs you saved earlier">Open proofs</button>
         <button id="saveButton" title="Download your finished proofs, to keep or hand in">Save proofs</button>
         <a href="./index.html">Editor</a>

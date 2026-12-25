@@ -925,7 +925,7 @@ impl<'a> Runner<'a> {
         Err(Diagnostic::new(
             span,
             format!(
-                "`split` needs a conjunction, a biconditional, or an equation between sets as the goal, but the goal is `{}`",
+                "`split` needs a conjunction or biconditional as the goal, but the goal is `{}`",
                 self.show(&goal.target)
             ),
         ))

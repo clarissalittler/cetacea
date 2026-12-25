@@ -1,4 +1,4 @@
-# big_intersection: Families: In All of Them
+# big_intersection: Big Intersections
 needs: equality, exists
 
 A *family* is a set whose elements are sets. If `F` is a family, then `⋂F` is the
@@ -18,7 +18,7 @@ theorem: big_inter_sub (F : Set (Set Obj)) (A : Set Obj) (h : A ∈ F) : ⋂F �
 `intro x hx`. Now `hx` is a machine that takes a set and a proof that the set is
 in `F`.
 ### hint
-`exact hx A h`, or shorter `exact hx h`.
+`exact hx A h`
 
 ### done
 This is `inter_sub` for families.
@@ -100,7 +100,7 @@ is false.
 ### hint
 If `x` is not in `A`, go `right` and take a set `S` in `F` with `intro S hS`.
 ### hint
-`have h2 := hx (h S hS)` tells you that `x ∈ A ∪ S`. One of the two cases is
+`have h2 := hx (A ∪ S) (h S hS)` tells you that `x ∈ A ∪ S`. One of the two cases is
 impossible.
 
 ### done

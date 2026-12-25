@@ -25,7 +25,7 @@ name: `intro p hp`. Its two parts are written `fst(p)` and `snd(p)`. So
 ### hint
 `intro p hp`, then `split`.
 ### hint
-`hp.left` is a proof of `fst(p) ∈ A`, and `h1` takes it to `C`.
+`hp.left` is a proof of `fst(p) ∈ A`, so `h1 fst(p) hp.left` proves the first half.
 
 ### done
 On paper you would write "Let `(a, b) ∈ A × B`" and name the two parts right

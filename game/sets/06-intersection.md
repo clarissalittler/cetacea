@@ -57,9 +57,9 @@ theorem: sub_of_sub_inter (A B C : Set Obj) (h : C ⊆ A ∩ B) : C ⊆ A
 *every* element of `C`. Get an element first.
 
 ### hint
-`intro x hx`. Then `h hx` is a proof of `x ∈ A ∩ B`.
+`intro x hx`. Then `h x hx` is a proof of `x ∈ A ∩ B`.
 ### hint
-`exact (h hx).left`
+`exact (h x hx).left`
 
 ### done
 A ⊆ is a promise about elements. You always need an element to use it on.
