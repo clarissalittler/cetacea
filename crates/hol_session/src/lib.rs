@@ -8,6 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 pub mod analysis;
 pub mod arith;
 pub mod assignment;
+pub mod finite;
 pub mod fol;
 pub mod policy;
 pub mod prelude;
@@ -108,6 +109,8 @@ pub struct Options {
     /// Directory that replaces `std/` in import paths during the
     /// transition from the old standard library.
     pub std_dir: Option<String>,
+    /// Show formulas with `∀`, `∈`, `∩` and so on instead of words.
+    pub symbols: bool,
 }
 
 impl Options {
@@ -466,6 +469,7 @@ impl<'f> Session<'f> {
             env.tier = tier;
         }
         env.arithmetic_by_hand = opts.policy.arithmetic_by_hand;
+        env.symbols = opts.symbols;
         Session {
             fs,
             library: None,
@@ -545,6 +549,7 @@ impl<'f> Session<'f> {
         }) {
             self.env = hit.env.clone();
             self.env.arithmetic_by_hand = self.opts.policy.arithmetic_by_hand;
+            self.env.symbols = self.opts.symbols;
             self.loaded = hit.loaded.clone();
             self.root_imports = hit.root_imports.clone();
             self.decls = hit.decls.clone();
@@ -989,6 +994,15 @@ impl<'f> Session<'f> {
     }
 }
 
+/// The search that also understands sets. Purely first-order statements
+/// keep their fuller description unless formulas are shown in symbols.
+fn small_world(env: &Env, statement: &Term) -> Option<String> {
+    if !env.symbols && fol::first_order_countermodel(env, statement).is_some() {
+        return None;
+    }
+    finite::finite_countermodel(env, statement)
+}
+
 /// Refuting the statement takes precedence over refuting one open goal.
 /// A bad tactic can leave an impossible goal even for a valid theorem.
 fn counterexample(env: &Env, statement: &Term, goal: Option<&Goal>) -> Option<String> {
@@ -996,6 +1010,11 @@ fn counterexample(env: &Env, statement: &Term, goal: Option<&Goal>) -> Option<St
         return Some(format!(
             "the statement is not a tautology: {}. No proof can close it; check the statement itself.",
             model.clause()
+        ));
+    }
+    if let Some(model) = small_world(env, statement) {
+        return Some(format!(
+            "the statement is false when {model}. No proof can close it; check the statement itself."
         ));
     }
     if let Some(model) = fol::first_order_countermodel(env, statement) {
@@ -1013,6 +1032,8 @@ fn counterexample(env: &Env, statement: &Term, goal: Option<&Goal>) -> Option<St
     let formula = Term::imps(&goal.hyp_formulas(), &goal.target).ok()?;
     let reason = if let Some(model) = fol::propositional_countermodel(env, &formula) {
         format!(": {}", model.clause())
+    } else if let Some(model) = small_world(env, &formula) {
+        format!(": it is false when {model}")
     } else if let Some(model) = fol::first_order_countermodel(env, &formula) {
         format!(" in this finite world: {}", model.describe())
     } else {

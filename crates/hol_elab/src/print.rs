@@ -50,6 +50,47 @@ pub(crate) fn is_nat_operation(ty: &Type) -> bool {
     *ty == Type::funs(&[nat.clone(), nat.clone()], nat)
 }
 
+/// The symbol for a word or ASCII operator, where they differ.
+fn symbol_for(word: &'static str) -> &'static str {
+    match word {
+        "/\\" => "∧",
+        "\\/" => "∨",
+        "->" => "→",
+        "<->" => "↔",
+        "in" => "∈",
+        "subset" => "⊆",
+        "<=" => "≤",
+        "forall" => "∀",
+        "exists" => "∃",
+        other => other,
+    }
+}
+
+/// The operations on sets that are written between their operands.
+fn set_infix(name: &str) -> Option<&'static str> {
+    Some(match name {
+        "inter" => "∩",
+        "union" => "∪",
+        "diff" => "∖",
+        "prod" => "×",
+        _ => return None,
+    })
+}
+
+/// `{a, b}` is `union(singleton(a), singleton(b))`: its elements.
+fn listed_elements<'t>(t: &'t Term, out: &mut Vec<&'t Term>) -> bool {
+    let (head, args) = t.strip_app();
+    if head.is_const_named("singleton") && args.len() == 1 {
+        out.push(args[0]);
+        return true;
+    }
+    head.is_const_named("union")
+        && args.len() == 2
+        && args[0].strip_app().0.is_const_named("singleton")
+        && listed_elements(args[0], out)
+        && listed_elements(args[1], out)
+}
+
 fn infix_symbol(name: &str, ty: &Type) -> Option<(&'static str, u8, bool)> {
     // (symbol, precedence, right associative)
     Some(match name {
@@ -140,6 +181,25 @@ impl Printer<'_> {
             return self.quantifier("exists", EXISTS, lam, prec);
         }
         if let Some(p) = t.dest_not() {
+            if self.env.symbols {
+                let relation = p
+                    .dest_mem()
+                    .map(|sides| (sides, " ∉ "))
+                    .or_else(|| p.dest_eq().map(|sides| (sides, " ≠ ")))
+                    .filter(|((left, _), _)| !left.ty().is_prop());
+                if let Some(((left, right), symbol)) = relation {
+                    return self.paren(prec > PREC_REL, |p| {
+                        p.term(left, PREC_REL + 1);
+                        p.out.push_str(symbol);
+                        p.term(right, PREC_REL + 1);
+                    });
+                }
+                return self.paren(prec > PREC_NOT, |p_| {
+                    p_.out.push('¬');
+                    // `¬P(a)` and `¬(P ∧ Q)`, never `¬A ⊆ B`.
+                    p_.term(p, PREC_POW);
+                });
+            }
             return self.paren(prec > PREC_NOT, |p_| {
                 p_.out.push_str("not ");
                 p_.term(p, PREC_NOT);
@@ -147,6 +207,9 @@ impl Printer<'_> {
         }
         let (head, args) = t.strip_app();
         if let Some((name, ty)) = head.as_const() {
+            if self.env.symbols && self.set_operation(t, name.as_str(), &args, prec) {
+                return;
+            }
             if args.len() == 2 {
                 if let Some((symbol, own, right_assoc)) = infix_symbol(name.as_str(), ty) {
                     let (left_prec, right_prec) = if right_assoc {
@@ -158,7 +221,7 @@ impl Printer<'_> {
                     return self.paren(prec > own, |p| {
                         p.term(args[0], left_prec);
                         p.out.push(' ');
-                        p.out.push_str(symbol);
+                        p.push_word(symbol);
                         p.out.push(' ');
                         p.term(args[1], if right_is_binder { 0 } else { right_prec });
                     });
@@ -225,6 +288,61 @@ impl Printer<'_> {
         }
     }
 
+    /// A connective, relation or quantifier, in words or as a symbol.
+    fn push_word(&mut self, word: &'static str) {
+        self.out.push_str(if self.env.symbols {
+            symbol_for(word)
+        } else {
+            word
+        });
+    }
+
+    /// Writes `A ∩ B`, `Aᶜ`, `⋃F` and the like. An operand that is itself
+    /// `A ∩ B` keeps its parentheses, so no one needs to know which of
+    /// `∩` and `∪` binds tighter. False if this is something else.
+    fn set_operation(&mut self, t: &Term, name: &str, args: &[&Term], prec: u8) -> bool {
+        let mut elements = Vec::new();
+        if listed_elements(t, &mut elements) {
+            self.out.push('{');
+            for (i, element) in elements.iter().enumerate() {
+                if i > 0 {
+                    self.out.push_str(", ");
+                }
+                self.term(element, 0);
+            }
+            self.out.push('}');
+            return true;
+        }
+        match (name, args) {
+            ("empty", []) => self.out.push('∅'),
+            ("pair", [_, _]) => self.application("", args, prec),
+            ("compl", [set]) => {
+                self.term(set, PREC_APP);
+                self.out.push('ᶜ');
+            }
+            ("powerset", [set]) => self.application("𝒫", &[set], prec),
+            ("bigunion" | "biginter", [family]) => self.paren(prec > PREC_POW, |p| {
+                p.out.push(if name == "bigunion" { '⋃' } else { '⋂' });
+                let braces = listed_elements(family, &mut Vec::new())
+                    || family.strip_app().0.is_const_named(SET_OF);
+                let atom = braces || family.strip_app().1.is_empty();
+                p.paren(!atom, |p| p.term(family, 0));
+            }),
+            (_, [left, right]) => {
+                let Some(symbol) = set_infix(name) else {
+                    return false;
+                };
+                self.paren(prec > PREC_ADD, |p| {
+                    p.term(left, PREC_POW);
+                    p.out.push_str(&format!(" {symbol} "));
+                    p.term(right, PREC_POW);
+                });
+            }
+            _ => return false,
+        }
+        true
+    }
+
     fn application(&mut self, name: &str, args: &[&Term], _prec: u8) {
         self.out.push_str(name);
         self.out.push('(');
@@ -263,12 +381,12 @@ impl Printer<'_> {
 
     /// Writes `x y : T, ` groups, one group per run of equal types, joined
     /// by `sep` (`, forall ` or `, fun `).
-    fn binder_groups(&mut self, binders: &[(Name, Type)], keyword: &str, terminator: &str) {
+    fn binder_groups(&mut self, binders: &[(Name, Type)], keyword: &'static str, terminator: &str) {
         let mut i = 0;
         while i < binders.len() {
             if i > 0 {
                 self.out.push_str(", ");
-                self.out.push_str(keyword);
+                self.push_word(keyword);
                 self.out.push(' ');
             }
             let ty = &binders[i].1;
@@ -288,9 +406,9 @@ impl Printer<'_> {
 
     /// Prints `forall x y : T, body`, merging consecutive binders of the
     /// same quantifier and type.
-    fn quantifier(&mut self, keyword: &str, const_name: &str, lam: &Term, prec: u8) {
+    fn quantifier(&mut self, keyword: &'static str, const_name: &str, lam: &Term, prec: u8) {
         self.paren(prec > PREC_BINDER, |p| {
-            p.out.push_str(keyword);
+            p.push_word(keyword);
             p.out.push(' ');
             let (binders, body) = p.collect_binders(lam, |body| quantifier_body(body, const_name));
             p.binder_groups(&binders, keyword, ", ");
