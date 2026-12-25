@@ -15,6 +15,7 @@ and no server.
 | `algorithm` | 7 | `simp` with chosen equations, `decide` | Algorithm |
 | `power` | 9 | laws of exponents | Power |
 | `inequality` | 9 | `≤` as an existential; `cases`, `obtain` | LessOrEqual |
+| `advanced_multiplication` | 10 | products that are 0 or 1, cancelling a factor; induction with a stronger hypothesis | Advanced Multiplication |
 | `parity` | 9 | even, odd and divides, by unfolding definitions | none |
 
 The level texts are written for this game. The order of the worlds and
@@ -31,8 +32,7 @@ license.
 - When a step makes a goal false, the game says so and gives numbers that
   show it. The search is limited, so silence is not a promise.
 - Finished proofs download as a file that can be graded again (below).
-- Parity World is new. The NNG's Advanced Multiplication World has no
-  counterpart here, and some NNG levels were left out or replaced.
+- Parity World is new, and some NNG levels were left out or replaced.
 
 Progress is kept in the browser's storage. "Save proofs" downloads it, and
 "Open proofs" loads such a file on another computer.

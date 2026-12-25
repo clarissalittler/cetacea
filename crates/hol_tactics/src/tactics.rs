@@ -434,6 +434,16 @@ impl<'a> Runner<'a> {
 
     fn intro(&mut self, state: &mut ProofState, goal: &Goal, name: &Ident) -> Result<()> {
         self.check_fresh(goal, name)?;
+        self.intro_again(state, goal, name)
+    }
+
+    /// `intro` for a name that was moved into the goal and comes back. It
+    /// may be a parameter of the theorem, so only the goal's own names
+    /// can clash with it.
+    fn intro_again(&mut self, state: &mut ProofState, goal: &Goal, name: &Ident) -> Result<()> {
+        if goal.name_in_use(&name.name) {
+            return self.check_fresh(goal, name);
+        }
         let (conv, unfolded) = self.whnf(goal)?;
         if let Some((premise, conclusion)) = unfolded.dest_imp() {
             let premise = premise.clone();
@@ -1575,6 +1585,14 @@ impl<'a> Runner<'a> {
             let Some(p) = formula.dest_not() else {
                 continue;
             };
+            // `not a = a` contradicts reflexivity.
+            if let Some((a, _)) = p.dest_eq().filter(|(a, b)| a == b) {
+                let same = refl(a).map_err(kernel(span))?;
+                let falsity = imp_elim(neg_thm, &same).map_err(kernel(span))?;
+                let absurd = false_elim(&falsity, &target).map_err(kernel(span))?;
+                state.close(vec![], Box::new(move |_| Ok(absurd.clone())));
+                return Ok(());
+            }
             for (other, pos_thm) in &normalized {
                 if other == p {
                     let falsity = imp_elim(neg_thm, pos_thm).map_err(kernel(span))?;
@@ -1586,7 +1604,7 @@ impl<'a> Runner<'a> {
         }
         Err(Diagnostic::new(
             span,
-            "`contradiction` needs a hypothesis `False`, or a proposition and its negation among the hypotheses".to_string(),
+            "`contradiction` needs a hypothesis `False`, one like `a ≠ a`, or a proposition and its negation among the hypotheses".to_string(),
         ))
     }
 
@@ -1842,14 +1860,20 @@ impl<'a> Runner<'a> {
                     "cannot generalize the induction variable itself".to_string(),
                 ));
             }
-            let Some(g) = goal.vars.iter().find(|v| {
-                v.as_free()
-                    .map(|(n, _)| n.as_str() == name.name)
-                    .unwrap_or(false)
-            }) else {
+            // As for the induction variable, a parameter of the theorem
+            // will do.
+            let introduced = goal
+                .vars
+                .iter()
+                .find(|v| v.as_free().is_some_and(|(n, _)| n.as_str() == name.name));
+            let parameter = || self.base_scope.lookup(&name.name);
+            let Some(g) = introduced
+                .or_else(parameter)
+                .filter(|v| v.as_free().is_some())
+            else {
                 return Err(Diagnostic::new(
                     name.span,
-                    format!("`{}` is not a variable introduced in this proof", name.name),
+                    format!("`{}` is not a variable in scope", name.name),
                 ));
             };
             generalized.push(g.clone());
@@ -2043,11 +2067,11 @@ impl<'a> Runner<'a> {
             for g in &generalized {
                 let name = g.as_free().unwrap().0.to_string();
                 let current = state.current().cloned().expect("goal");
-                self.intro(state, &current, &Ident::new(&name, arm.span))?;
+                self.intro_again(state, &current, &Ident::new(&name, arm.span))?;
             }
             for (name, _) in &reverted_hyps {
                 let current = state.current().cloned().expect("goal");
-                self.intro(state, &current, &Ident::new(name.as_str(), arm.span))?;
+                self.intro_again(state, &current, &Ident::new(name.as_str(), arm.span))?;
             }
             let what = format!("case `{}`", arm.ctor.name);
             self.run_block_closing(state, &arm.body, &what, arm.span)?;

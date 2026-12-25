@@ -197,6 +197,8 @@ function drawPaths() {
   svg.replaceChildren();
   for (const world of GAME.worlds) {
     for (const id of world.needs) {
+      // A path past a whole row would run behind its cards.
+      if (depth(world) - depth(worldById.get(id)) > 1) continue;
       const from = area.querySelector(`[data-world="${id}"]`).getBoundingClientRect();
       const to = area.querySelector(`[data-world="${world.id}"]`).getBoundingClientRect();
       const [x1, y1] = [from.x + from.width / 2 - box.x, from.bottom - box.y];
@@ -337,9 +339,10 @@ async function warnIfFalse(mine, body) {
 function goalView(level, goal) {
   const text = [goal.target, ...goal.hyps.map(([, formula]) => formula)].join(" ");
   const mentioned = (name) => new RegExp(`(^|[^\\w'])${name}($|[^\\w'])`).test(text);
+  const introduced = new Set(goal.vars.map((entry) => entry.split(":")[0].trim()));
   const fixed = parameters(level.statement)
     .filter(({ type }) => type === "Nat" || type === "Prop")
-    .map(({ names, type }) => ({ names: names.filter(mentioned), type }))
+    .map(({ names, type }) => ({ names: names.filter((name) => mentioned(name) && !introduced.has(name)), type }))
     .filter(({ names }) => names.length)
     .map(({ names, type }) => `${names.join(", ")} : ${type}`);
   const variables = [...fixed, ...goal.vars];

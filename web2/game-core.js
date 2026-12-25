@@ -70,8 +70,10 @@ function describe(diagnostic, level) {
     message: diagnostic.message
       .replace(`theorem \`${level.id}\` failed: `, "")
       .replace("in this assignment", "in this level"),
-    // The goal and what is given are already on the screen.
-    notes: diagnostic.notes.filter((note) => !/^(target:|[\w']+ :) /.test(note)),
+    notes: diagnostic.notes.filter((note) =>
+      // The goal and what is given are already on the screen.
+      !/^(target:|[\w']+ :) /.test(note)
+      && (level.available.tactics.includes("revert") || !note.includes("`revert "))),
   };
 }
 

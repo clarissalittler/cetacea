@@ -27,7 +27,7 @@ a.button { display: inline-block; padding: .5rem .9rem; border-radius: .4rem; te
 .prose > :last-child { margin-bottom: 0; }
 
 /* Map */
-.map { max-width: 62rem; margin: 0 auto; padding: 2rem 1.35rem 4rem; }
+.map { max-width: 66rem; margin: 0 auto; padding: 2rem 1.35rem 4rem; }
 .map h1 { margin: 0 0 .5rem; font-size: 1.9rem; letter-spacing: -.02em; }
 .map > .prose { max-width: 42rem; margin-bottom: 1.4rem; }
 .worlds { position: relative; display: grid; gap: 3rem; margin-top: 2rem; }
@@ -137,7 +137,9 @@ a.button { display: inline-block; padding: .5rem .9rem; border-radius: .4rem; te
 #saveDialog label { display: grid; gap: .4rem; }
 #saveDialog .row { justify-content: flex-end; }
 
+/* Below this width a row of worlds wraps and the paths would tangle. */
 @media (max-width: 1080px) {
+  .worlds svg { display: none; }
   .level { grid-template-columns: minmax(15rem, 1fr) minmax(0, 1.6fr); }
   .bench { border-right: none; }
   .shelf { grid-column: 1 / -1; border-top: 1px solid var(--line); }
@@ -148,7 +150,6 @@ a.button { display: inline-block; padding: .5rem .9rem; border-radius: .4rem; te
   .level > * { padding: 1.1rem 1.1rem 1.4rem; }
   .bench { border: none; border-top: 1px solid var(--line); }
   .worlds { gap: 1rem; }
-  .worlds svg { display: none; }
   .tier { gap: 1rem; }
   .world { flex-basis: 100%; }
 }

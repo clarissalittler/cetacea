@@ -195,6 +195,42 @@ theorem t (x : Nat) (h : x ≠ 0) : exists k : Nat, x = succ(k) := by
 }
 
 #[test]
+fn induction_can_generalize_a_parameter() {
+    let theorem = |rule: &str| {
+        format!(
+            "\
+theorem t (b c : Nat) (h : b + 0 = c + 0) : b = c := by
+  {rule} with
+  | zero =>
+      rewrite add_zero at h
+      rewrite add_zero at h
+      exact h
+  | succ k ih =>
+      have all := ih (succ(k))
+      rewrite add_zero at h
+      rewrite add_zero at h
+      exact h
+"
+        )
+    };
+    accepts(&by_hand(&theorem("induction b generalizing c")));
+    let message = error(&by_hand(&theorem("induction b")));
+    assert!(message.contains("depends on it"), "{message}");
+    let message = error(&by_hand(&theorem("induction b generalizing d")));
+    assert!(message.contains("not a variable in scope"), "{message}");
+}
+
+#[test]
+fn contradiction_sees_that_a_thing_equals_itself() {
+    accepts(&by_hand(
+        "theorem t (a : Nat) (h : a ≠ a) : 0 = 1 := by\n  contradiction\n",
+    ));
+    rejects(&by_hand(
+        "theorem t (a b : Nat) (h : a ≠ b) : 0 = 1 := by\n  contradiction\n",
+    ));
+}
+
+#[test]
 fn a_numeral_can_be_an_argument_before_a_group() {
     accepts(&by_hand(
         "theorem t (f : forall x y : Nat, x * y = y * x) (a b : Nat) : 2 * (a + b) = (a + b) * 2 := by\n  exact f 2 (a + b)\n",

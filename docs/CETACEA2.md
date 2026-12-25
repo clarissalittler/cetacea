@@ -250,7 +250,7 @@ quoted error against the checker.
 
 ### Number Worlds
 
-`web2/game.html` is a game in the style of the Natural Number Game: 73
+`web2/game.html` is a game in the style of the Natural Number Game: 83
 levels that build arithmetic from `0`, `succ` and the equations for `+`
 and `*`. The player types one tactic at a time. See
 [NUMBER_WORLDS.md](NUMBER_WORLDS.md) for how to assign, grade and extend

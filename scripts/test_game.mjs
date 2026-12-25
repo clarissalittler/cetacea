@@ -79,6 +79,15 @@ test("induction names can be chosen, and avoid names in use", async () => {
   assert.match(result.body, /succ m ih =>/);
 });
 
+test("induction can let another variable vary", async () => {
+  const { body, now } = await type("mul_left_cancel", "induction b generalizing c");
+  assert.match(body, /^induction b generalizing c with$/m);
+  assert.match(now.holes[1].goal.hyps.find(([name]) => name === "ih")[1], /^forall c : Nat, /);
+  const plain = await type("mul_left_cancel", "induction b");
+  assert.match(plain.error.message, /`h` depends on it/);
+  assert.deepEqual(plain.error.notes, []);
+});
+
 test("cases takes the shape of what it splits", async () => {
   const either = await type("le_total", "induction y", "sorry");
   assert.match(either.error.message, /sorry/);
