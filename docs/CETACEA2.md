@@ -378,6 +378,33 @@ to them.
 | `card_diff`, `card_union` | sizes of a difference, and of a union that may overlap (classical) |
 | `card_subset_exists` | a subset of a finite set has a size (classical) |
 
+To count a concrete set, list it: `card_by_list {l := [...]}` leaves one
+goal, which `decide` checks when the elements come from types with
+finitely many values.
+
+`std/choose.ctea` counts sequences and selections. It defines `a ^ n`,
+`fact(n)`, `perm(n, k)`, `choose(n, k)` (by Pascal's formula) and the sum
+`sumUpTo(f, n)` of `f(0)` to `f(n)`.
+
+| Theorem | Says |
+|---|---|
+| `product_rule` | `n` first choices, then `m` second choices after each, make `n * m` pairs; what the second choices are may depend on the first |
+| `card_sequences` | `Sequences(S, k)`, the lists of length `k` over `n` things, number `n ^ k` |
+| `card_arrangements` | `Arrangements(S, k)`, those without repeats, number `perm(n, k)` |
+| `card_selections` | `Selections(S, k)`, the subsets of size `k`, number `choose(n, k)` (classical) |
+| `card_selections_two` | choosing `i` from one group and `j` from another (classical) |
+| `card_subsets` | a set of `n` things has `2 ^ n` subsets (classical) |
+| `card_distributions` | `Distributions(s + 1, n)`, the ways to share `n` like things among `s + 1` kinds, number `choose(n + s, s)` |
+| `pascal`, `choose_symm`, `choose_fact`, `perm_choose` | the usual formulas, written without division |
+| `binomial`, `row_sum` | the binomial theorem, and the sum of a row of Pascal's triangle |
+
+`std/probability.ctea` is for outcomes that are equally likely.
+`HasProb(S, F, a, b)` says the event `F` in the sample space `S` has
+probability `a/b`; there are no fractions, so it multiplies across.
+`prob_count` gives a probability from two sizes, `prob_same` reduces the
+fraction, and `prob_complement`, `prob_union` and `prob_union_disjoint`
+combine events. `examples/combinatorics.ctea` uses all of this.
+
 ### Graphs
 
 There are two versions. `graph` is the light one, where a graph is only

@@ -110,3 +110,17 @@ fn a_function_is_what_it_does() {
         "theorem t (f : Nat -> Nat) (l : List Nat) (h : sumList(fun x : Nat => f(x), l) = 0) : sumList(f, l) = 0 := by\n  exact h",
     );
 }
+
+#[test]
+fn rewriting_takes_n_plus_one_for_a_successor() {
+    accepts(
+        "theorem t (f : Nat -> Nat) (h : forall n : Nat, f(n + 1) = f(n)) (n : Nat) : f(n) = f(0) := by\n  induction n with\n  | zero =>\n      refl\n  | succ k ih =>\n      rewrite -> h\n      exact ih",
+    );
+}
+
+#[test]
+fn one_side_of_an_equation_settles_the_other() {
+    accepts(
+        "theorem t (F : (Nat -> Nat) -> Nat) (h : forall f : Nat -> Nat, F(f) = f(succ(0))) : F(fun k : Nat => k + k) = 1 + 1 := by\n  have r : F(fun k : Nat => k + k) = 1 + 1 := h (fun k : Nat => k + k)\n  exact r",
+    );
+}

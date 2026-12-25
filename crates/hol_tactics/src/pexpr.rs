@@ -484,6 +484,26 @@ impl<'a> ProofCtx<'a> {
                 return Ok(Some(bridge));
             }
         }
+        // One side of an equation may settle what the unknowns are, and
+        // the other side then agree after computing.
+        if let (Some((a, b)), Some((x, y))) = (concl.dest_eq(), expected.dest_eq()) {
+            for (from, to) in [(a, x), (b, y)] {
+                let mut trial = self.subst.clone();
+                if !trial.unify(from, to) {
+                    continue;
+                }
+                let before = std::mem::replace(&mut self.subst, trial);
+                let whole = self.subst.apply(&concl);
+                let wanted = self.subst.apply(&expected);
+                let nc = self.norm(&whole).map_err(kernel(span))?;
+                let ne = self.norm(&wanted).map_err(kernel(span))?;
+                if rhs(&nc) == rhs(&ne) {
+                    let back = sym(&ne).map_err(kernel(span))?;
+                    return Ok(Some(trans(&nc, &back).map_err(kernel(span))?));
+                }
+                self.subst = before;
+            }
+        }
         // `f` and `fun x => f(x)` are the same function.
         let eta = |conv: &Thm| trans(conv, &eta_norm_conv(&rhs(conv))?);
         let nc = eta(&nc).map_err(kernel(span))?;

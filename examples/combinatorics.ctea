@@ -1,0 +1,64 @@
+logic hol
+
+import std/probability.ctea
+
+-- Counting and probability. Two coins are tossed.
+
+data Side
+| heads
+| tails
+
+def tosses : Set (Prod Side Side) := { t : Prod Side Side | True }
+
+def someHeads : Set (Prod Side Side)
+  := { t : Prod Side Side | fst(t) = heads \/ snd(t) = heads }
+
+theorem tosses_count : HasCard(tosses, 4) := by
+  apply card_by_list {l := [(heads, heads), (heads, tails), (tails, heads), (tails, tails)]}
+  decide
+
+theorem some_heads_count : HasCard(someHeads, 3) := by
+  apply card_by_list {l := [(heads, heads), (heads, tails), (tails, heads)]}
+  decide
+
+theorem some_heads_probability : HasProb(tosses, someHeads, 3, 4) := by
+  apply prob_count
+  auto
+  exact some_heads_count
+  exact tosses_count
+  arith
+
+-- Passwords of six digits: with repeats allowed, without, and with some
+-- repeat. `D` is the set of digits.
+theorem passwords (D : Set Nat) (h : HasCard(D, 10)) : HasCard(Sequences(D, 6), 1000000) := by
+  have count : HasCard(Sequences(D, 6), 10 ^ 6) := card_sequences h
+  exact count
+
+theorem passwords_no_repeat (D : Set Nat) (h : HasCard(D, 10))
+  : HasCard(Arrangements(D, 6), 151200) := by
+  have count : HasCard(Arrangements(D, 6), perm(10, 6)) := card_arrangements D 10 h
+  exact count
+
+-- Taking a set away from a larger one, and counting selections, are
+-- classical: they ask whether a thing is in a set or not.
+mode classical
+
+theorem passwords_with_repeat (D : Set Nat) (h : HasCard(D, 10))
+  : HasCard(diff(Sequences(D, 6), Arrangements(D, 6)), 848800) := by
+  have count : HasCard(diff(Sequences(D, 6), Arrangements(D, 6)), 1000000 - 151200) := by
+    apply card_diff
+    auto
+    exact passwords_no_repeat h
+    exact passwords h
+  exact count
+
+-- A book club of 9 picks 4 people to bring snacks.
+theorem snack_choices (Person : Type) (club : Set Person) (h : HasCard(club, 9))
+  : HasCard(Selections(club, 4), 126) := by
+  have count : HasCard(Selections(club, 4), choose(9, 4)) := card_selections club 4 h
+  exact count
+
+-- Buying 12 bagels when there are 5 kinds.
+theorem bagels : HasCard(Distributions(5, 12), 1820) := by
+  have count : HasCard(Distributions(4 + 1, 12), choose(12 + 4, 4)) := card_distributions 12
+  exact count

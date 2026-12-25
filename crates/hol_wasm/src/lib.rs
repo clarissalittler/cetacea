@@ -95,6 +95,11 @@ pub fn standard_library() -> VirtualFs {
     fs.add("lib/card.ctea", include_str!("../../../lib/card.ctea"));
     fs.add("lib/graph.ctea", include_str!("../../../lib/graph.ctea"));
     fs.add("lib/count.ctea", include_str!("../../../lib/count.ctea"));
+    fs.add("lib/choose.ctea", include_str!("../../../lib/choose.ctea"));
+    fs.add(
+        "lib/probability.ctea",
+        include_str!("../../../lib/probability.ctea"),
+    );
     fs.add(
         "lib/multigraph.ctea",
         include_str!("../../../lib/multigraph.ctea"),

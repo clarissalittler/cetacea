@@ -1499,6 +1499,35 @@ impl<'a> Runner<'a> {
         };
         let (mut conv, mut count) =
             rewrite_occurrences(&mut ctx.subst, &rule, &subject, which, span)?;
+        // `n + 1` in the equation finds `succ(n)`, and the other way.
+        if conv.is_none() && !self.env.computes_by_hand() {
+            if let Some(successors) = self.successor_rules(&ctx.subst, &ctx.rules) {
+                let whole = ctx.subst.apply_thm(&equation).map_err(kernel(span))?;
+                let left = whole.concl().dest_eq().expect("an equation").0.clone();
+                let (left_conv, _) =
+                    normalize(&ctx.subst, &successors, &left).map_err(kernel(span))?;
+                let (subject_conv, _) =
+                    normalize(&ctx.subst, &successors, &subject).map_err(kernel(span))?;
+                let thm = sym(&left_conv)
+                    .and_then(|back| trans(&back, &whole))
+                    .map_err(kernel(span))?;
+                let respelled = Rule {
+                    lhs: rhs(&left_conv),
+                    thm,
+                    ..rule.clone()
+                };
+                if let (Some(inner), occurrences) = rewrite_occurrences(
+                    &mut ctx.subst,
+                    &respelled,
+                    &rhs(&subject_conv),
+                    which,
+                    span,
+                )? {
+                    count = occurrences;
+                    conv = Some(trans(&subject_conv, &inner).map_err(kernel(span))?);
+                }
+            }
+        }
         // The old checker searched the computed form of the goal; do the
         // same when the pattern does not occur literally.
         if conv.is_none() {
@@ -1590,6 +1619,28 @@ impl<'a> Runner<'a> {
     }
 
     /// Replaces the goal target (or a hypothesis) using `|- old = new`.
+    /// The one rule `n + 1 = succ(n)`.
+    fn successor_rules(&self, subst: &Subst, rules: &Rules) -> Option<Rules> {
+        let numbers = rules.numbers.as_ref()?;
+        let nat = Type::con("Nat", vec![]);
+        let n = Term::free("?successor_of", nat.clone());
+        let signature = self.env.theory().signature();
+        let constant = |name: &str, ty| Term::constant(signature, name, ty).ok();
+        let binary = Type::funs(&[nat.clone(), nat.clone()], nat);
+        let sum = Term::apps(&constant("add", binary)?, &[n, numbers.small(1).ok()?]).ok()?;
+        let (thm, _) = normalize(subst, rules, &sum).ok()?;
+        let rule = Rule {
+            name: "successor".to_string(),
+            lhs: sum,
+            thm,
+            permutes: false,
+        };
+        Some(Rules {
+            rules: vec![rule],
+            ..Rules::default()
+        })
+    }
+
     fn replace_with_conv(
         &mut self,
         state: &mut ProofState,

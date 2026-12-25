@@ -1,0 +1,273 @@
+mode constructive
+
+import choose.ctea
+
+-- Probability when every outcome is equally likely. `HasProb(S, F, a, b)`
+-- says that the event `F`, a set of outcomes in the sample space `S`,
+-- has probability `a/b`. There are no fractions here, so it is said by
+-- multiplying across: the size of `F` over the size of `S` equals `a/b`.
+def HasProb (A : Type) (S F : Set A) (a b : Nat) : Prop
+  := F subset S /\ 0 < b
+    /\ (exists f s : Nat, HasCard(F, f) /\ HasCard(S, s) /\ 0 < s /\ f * b = a * s)
+
+-- The equally likely formula.
+theorem prob_count (A : Type) (S F : Set A) (f s : Nat)
+  : F subset S -> HasCard(F, f) -> HasCard(S, s) -> 0 < s -> HasProb(S, F, f, s) := by
+  intro sub
+  intro hf
+  intro hs
+  intro pos
+  unfold HasProb
+  split
+  exact sub
+  split
+  exact pos
+  exists f
+  exists s
+  split
+  exact hf
+  split
+  exact hs
+  split
+  exact pos
+  refl
+
+-- `a/b` and `c/d` are the same probability when `a * d = c * b`. This
+-- reduces a fraction, or puts two over the same denominator.
+theorem prob_same (A : Type) (S F : Set A) (a b c d : Nat)
+  : HasProb(S, F, a, b) -> 0 < d -> a * d = c * b -> HasProb(S, F, c, d) := by
+  intro h
+  intro pos
+  intro same
+  unfold HasProb at h
+  obtain sub hb f s hf hs s_pos count := h
+  unfold HasProb
+  split
+  exact sub
+  split
+  exact pos
+  exists f
+  exists s
+  split
+  exact hf
+  split
+  exact hs
+  split
+  exact s_pos
+  have b_pos : 1 <= b := by
+    arith
+  apply mul_right_cancel b_pos
+  have one : (f * b) * d = (a * s) * d := by
+    rewrite -> count
+    refl
+  have two : (a * d) * s = (c * b) * s := by
+    rewrite -> same
+    refl
+  arith
+
+theorem prob_unique (A : Type) (S F : Set A) (a b c d : Nat)
+  : HasProb(S, F, a, b) -> HasProb(S, F, c, d) -> a * d = c * b := by
+  intro h
+  intro k
+  unfold HasProb at h
+  unfold HasProb at k
+  obtain sub hb f s hf hs s_pos count := h
+  obtain sub2 hd f2 s2 hf2 hs2 s2_pos count2 := k
+  have f_same : f2 = f := card_unique hf2 hf
+  have s_same : s2 = s := card_unique hs2 hs
+  rewrite -> f_same at count2
+  rewrite -> s_same at count2
+  have pos : 1 <= s := by
+    arith
+  apply mul_right_cancel pos
+  have one : (f * b) * d = (a * s) * d := by
+    rewrite -> count
+    refl
+  have two : (f * d) * b = (c * s) * b := by
+    rewrite -> count2
+    refl
+  arith
+
+-- Something that must happen, and something that cannot.
+theorem prob_certain (A : Type) (S : Set A) (s : Nat)
+  : HasCard(S, s) -> 0 < s -> HasProb(S, S, 1, 1) := by
+  intro hs
+  intro pos
+  apply prob_same {a := s; b := s}
+  apply prob_count
+  exact subset_refl
+  exact hs
+  exact hs
+  exact pos
+  arith
+  arith
+
+theorem prob_impossible (A : Type) (S : Set A) (s : Nat)
+  : HasCard(S, s) -> 0 < s -> HasProb(S, empty(A), 0, 1) := by
+  intro hs
+  intro pos
+  apply prob_same {a := 0; b := s}
+  apply prob_count
+  exact empty_subset
+  exact card_empty
+  exact hs
+  exact pos
+  arith
+  arith
+
+-- Events with nothing in common: the probabilities add.
+theorem prob_union_disjoint (A : Type) (S F G : Set A) (a b c : Nat)
+  : HasProb(S, F, a, c) -> HasProb(S, G, b, c) -> (forall x : A, x in F -> x in G -> False)
+    -> HasProb(S, union(F, G), a + b, c) := by
+  intro h
+  intro k
+  intro apart
+  unfold HasProb at h
+  unfold HasProb at k
+  obtain sub hc f s hf hs s_pos count := h
+  obtain sub2 hc2 g s2 hg hs2 s2_pos count2 := k
+  have s_same : s2 = s := card_unique hs2 hs
+  rewrite -> s_same at count2
+  unfold HasProb
+  split
+  auto
+  split
+  exact hc
+  exists f + g
+  exists s
+  split
+  exact card_union_disjoint hf hg apart
+  split
+  exact hs
+  split
+  exact s_pos
+  arith
+
+mode classical
+
+-- The probability that an event does not happen.
+theorem prob_complement (A : Type) (S F : Set A) (a b : Nat)
+  : HasProb(S, F, a, b) -> HasProb(S, diff(S, F), b - a, b) := by
+  intro h
+  unfold HasProb at h
+  obtain sub hb f s hf hs s_pos count := h
+  have small : f <= s := card_subset_le sub hf hs
+  unfold HasProb
+  split
+  auto
+  split
+  exact hb
+  exists s - f
+  exists s
+  split
+  exact card_diff sub hf hs
+  split
+  exact hs
+  split
+  exact s_pos
+  have a_le : a <= b := by
+    by_contra more
+    have gap : exists d : Nat, a = b + d + 1 := by
+      exists a - (b + 1)
+      arith
+    obtain d hd := gap
+    rewrite -> hd at count
+    have rest : exists r : Nat, s = f + r := by
+      exists s - f
+      arith
+    obtain r hr := rest
+    rewrite -> hr at count
+    rewrite -> hr at s_pos
+    have extra1 : 0 <= r * b := by
+      arith
+    have extra2 : 0 <= d * (f + r) := by
+      arith
+    arith
+  have split_b : exists d : Nat, b = a + d := by
+    exists b - a
+    arith
+  obtain d hd := split_b
+  have split_s : exists r : Nat, s = f + r := by
+    exists s - f
+    arith
+  obtain r hr := split_s
+  have db : b - a = d := by
+    arith
+  have rs : s - f = r := by
+    arith
+  rewrite -> db
+  rewrite -> rs
+  rewrite -> hd at count
+  rewrite -> hr at count
+  rewrite -> hd
+  rewrite -> hr
+  arith
+
+-- Two events that may overlap.
+theorem prob_union (A : Type) (S F G : Set A) (a b i c : Nat)
+  : HasProb(S, F, a, c) -> HasProb(S, G, b, c) -> HasProb(S, inter(F, G), i, c)
+    -> HasProb(S, union(F, G), (a + b) - i, c) := by
+  intro h
+  intro k
+  intro both
+  unfold HasProb at h
+  unfold HasProb at k
+  unfold HasProb at both
+  obtain sub hc f s hf hs s_pos count := h
+  obtain sub2 hc2 g s2 hg hs2 s2_pos count2 := k
+  obtain sub3 hc3 j s3 hj hs3 s3_pos count3 := both
+  have s_same : s2 = s := card_unique hs2 hs
+  have s_same3 : s3 = s := card_unique hs3 hs
+  rewrite -> s_same at count2
+  rewrite -> s_same3 at count3
+  have j_small : j <= f := by
+    apply card_subset_le {S := inter(F, G); T := F}
+    auto
+    exact hj
+    exact hf
+  unfold HasProb
+  split
+  auto
+  split
+  exact hc
+  exists (f + g) - j
+  exists s
+  split
+  exact card_union hf hg hj
+  split
+  exact hs
+  split
+  exact s_pos
+  have named : exists r : Nat, f = j + r := by
+    exists f - j
+    arith
+  obtain r hr := named
+  have less : (f + g) - j = r + g := by
+    arith
+  rewrite -> less
+  rewrite -> hr at count
+  have i_le : i <= a + b := by
+    by_contra more
+    have gap : exists d : Nat, i = a + b + d + 1 := by
+      exists i - (a + b + 1)
+      arith
+    obtain d hd := gap
+    rewrite -> hd at count3
+    have extra1 : 0 <= d * s := by
+      arith
+    have extra2 : 0 <= r * c := by
+      arith
+    have extra3 : 0 <= g * c := by
+      arith
+    arith
+  have named2 : exists d : Nat, a + b = i + d := by
+    exists (a + b) - i
+    arith
+  obtain d hd := named2
+  have less2 : (a + b) - i = d := by
+    arith
+  rewrite -> less2
+  have spread : (a + b) * s = (i + d) * s := by
+    rewrite -> hd
+    refl
+  arith

@@ -105,6 +105,15 @@ theorem card_zero (A : Type) (S : Set A) (x : A) : HasCard(S, 0) -> not (x in S)
     exact h
   arith
 
+theorem card_zero_empty (A : Type) (S : Set A) : HasCard(S, 0) -> S = empty(A) := by
+  intro h
+  have none : forall x : A, not (x in S) := by
+    intro x
+    exact card_zero h
+  apply set_ext
+  intro x
+  auto
+
 -- Adding one new element adds one to the size.
 theorem card_insert (A : Type) (S : Set A) (a : A) (n : Nat)
   : not (a in S) -> HasCard(S, n) -> HasCard(union(singleton(a), S), n + 1) := by
@@ -427,3 +436,19 @@ theorem card_fibers_at_least (A B : Type) (f : A -> B) (c : Nat) (l : List B)
         exact part
       simp
       arith
+
+mode constructive
+
+-- To count a set given by a description, list it. When the elements
+-- come from types with finitely many values, `decide` can check the list.
+theorem card_by_list (A : Type) (S : Set A) (l : List A) (n : Nat)
+  : length(l) = n /\ Nodup(l) /\ (forall x : A, x in S <-> elem(x, l)) -> HasCard(S, n) := by
+  intro h
+  unfold HasCard
+  exists l
+  split
+  exact h.right.left
+  split
+  unfold Enumerates
+  exact h.right.right
+  exact h.left
