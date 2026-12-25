@@ -6,6 +6,7 @@ pub mod decl;
 pub mod diag;
 pub mod env;
 pub mod expr;
+pub mod num;
 pub mod prelude;
 pub mod print;
 pub mod types;

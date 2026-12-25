@@ -154,23 +154,8 @@ impl Printer<'_> {
         }
     }
 
-    fn numeral(&self, term: &Term) -> Option<u64> {
-        let mut count = 0u64;
-        let mut current = term;
-        loop {
-            match current.view() {
-                TermView::Const(name, _) if name.as_str() == "zero" => return Some(count),
-                TermView::App(f, x) if f.is_const_named("succ") => {
-                    count += 1;
-                    current = x;
-                }
-                _ => return None,
-            }
-        }
-    }
-
     fn term(&mut self, t: &Term, prec: u8) {
-        if let Some(n) = self.numeral(t) {
+        if let Some(n) = crate::num::numeral_value(t) {
             self.out.push_str(&n.to_string());
             return;
         }

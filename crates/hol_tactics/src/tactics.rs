@@ -364,6 +364,7 @@ impl<'a> Runner<'a> {
             TacticKind::Apply(expr) => self.apply(state, goal, expr, span),
             TacticKind::Trivial => self.trivial(state, goal, span),
             TacticKind::Decide => self.decide(state, goal, span),
+            TacticKind::Arith(extra) => self.arith(state, goal, extra, span),
             TacticKind::Assumption => self.assumption(state, goal, span),
             TacticKind::Split => self.split(state, goal, span),
             TacticKind::Left => self.left_right(state, goal, true, span),
@@ -767,9 +768,25 @@ impl<'a> Runner<'a> {
             let computed = self.computation();
             (&computed.0, &computed.1)
         };
+        let evaluated = plain
+            .evaluator
+            .as_ref()
+            .and_then(|e| e.evaluate(&goal.target));
+        if let Some(conv) = evaluated.as_ref().filter(|conv| rhs(conv).is_true()) {
+            let thm = crate::eval::proof_of(conv).map_err(kernel(span))?;
+            state.close(vec![], Box::new(move |_| Ok(thm.clone())));
+            return Ok(());
+        }
         let (mut subst, mut rules) = (initial.clone(), plain.clone());
         crate::decide::extend_rules(self.env, &mut subst, &mut rules);
-        let (conv, _) = normalize(&subst, &rules, &goal.target).map_err(kernel(span))?;
+        let conv = match evaluated.filter(|conv| rhs(conv).is_false()) {
+            Some(conv) => conv,
+            None => {
+                normalize(&subst, &rules, &goal.target)
+                    .map_err(kernel(span))?
+                    .0
+            }
+        };
         let evaluated = rhs(&conv);
         if evaluated.is_true() {
             let just: Justification = Box::new(move |_| eq_mp(&sym(&conv)?, &true_intro()));
@@ -819,6 +836,65 @@ impl<'a> Runner<'a> {
             diag = diag.note(reason);
         }
         Err(diag)
+    }
+
+    /// Linear arithmetic. See [`crate::arith`].
+    fn arith(
+        &mut self,
+        state: &mut ProofState,
+        goal: &Goal,
+        extra: &[ProofExpr],
+        span: Span,
+    ) -> Result<()> {
+        if self.env.computes_by_hand() {
+            return Err(Diagnostic::new(
+                span,
+                "`arith` is not available here: this section does arithmetic by hand".to_string(),
+            )
+            .note("rewrite with the lemmas for `+` and `*` instead"));
+        }
+        let mut given = Vec::new();
+        for (_, hyp) in &goal.hyps {
+            given.push(assume(hyp).map_err(kernel(span))?);
+        }
+        for expr in extra {
+            let mut ctx = self.ctx(goal);
+            let thm = ctx.elab_proof(expr)?;
+            given.push(ctx.finalize(&thm, expr.span(), "this fact")?);
+        }
+        let (subst, rules) = self.computation();
+        let Some(arith) = crate::arith::Arith::new(self.env, subst, rules) else {
+            return Err(Diagnostic::new(
+                span,
+                "`arith` needs the natural numbers".to_string(),
+            ));
+        };
+        let proved = arith.prove(&given, &goal.target).map_err(kernel(span))?;
+        if let Some(thm) = proved {
+            state.close(vec![], Box::new(move |_| Ok(thm.clone())));
+            return Ok(());
+        }
+        let mut diag = Diagnostic::new(
+            span,
+            format!(
+                "`arith` could not prove `{}` from the equations and inequalities in the context",
+                self.show(&goal.target)
+            ),
+        );
+        if goal.target.dest_eq().is_some() {
+            if let Some((a, b)) = arith.sides(&goal.target) {
+                if a != goal.target.dest_eq().expect("equation").0.clone() {
+                    diag = diag.note(format!(
+                        "after multiplying out and cancelling, it asks for `{} = {}`",
+                        self.show(&a),
+                        self.show(&b)
+                    ));
+                }
+            }
+        }
+        Err(diag.note(
+            "`arith` adds, subtracts and scales what it is given; a product of two unknowns is one more unknown to it, and it does not look inside `forall` or `exists`",
+        ))
     }
 
     fn assumption(&mut self, state: &mut ProofState, goal: &Goal, span: Span) -> Result<()> {

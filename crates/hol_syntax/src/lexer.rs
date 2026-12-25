@@ -65,7 +65,7 @@ impl fmt::Display for Span {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Tok {
     Ident(String),
-    Num(u64),
+    Num(u128),
     /// An import path: everything after `import` up to whitespace.
     Path(String),
     LParen,
@@ -272,7 +272,7 @@ pub fn lex_line(number: u32, text: &str) -> Result<Vec<Token>, LexError> {
                 i += 1;
             }
             let digits: String = chars[start..i].iter().collect();
-            let value = digits.parse::<u64>().map_err(|_| LexError {
+            let value = digits.parse::<u128>().map_err(|_| LexError {
                 span: Span::point(number, col),
                 message: format!("numeral `{digits}` is too large"),
             })?;

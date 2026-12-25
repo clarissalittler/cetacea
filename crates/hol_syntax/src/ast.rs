@@ -86,7 +86,7 @@ impl BinOp {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Expr {
     Var(Ident),
-    Num(u64, Span),
+    Num(u128, Span),
     True(Span),
     False(Span),
     /// `f(a, b)`.
@@ -402,6 +402,8 @@ pub enum TacticKind {
     Trivial,
     /// Settle a statement with no unknowns by evaluating it.
     Decide,
+    /// Linear arithmetic over the hypotheses and any extra facts listed.
+    Arith(Vec<ProofExpr>),
     Assumption,
     Apply(ProofExpr),
     Split,

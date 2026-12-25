@@ -55,8 +55,15 @@ pub struct FalsePart {
 /// worth showing: the failing side of a conjunction, the failing
 /// instance of a universal statement, the body of a definition.
 pub fn locate_false(env: &Env, subst: &Subst, rules: &Rules, statement: &Term) -> FalsePart {
-    let is_false = |t: &Term| normal_form(subst, rules, t).is_false();
-    let is_true = |t: &Term| normal_form(subst, rules, t).is_true();
+    let truth = |t: &Term| {
+        let quick = rules.evaluator.as_ref().and_then(|e| e.truth(t));
+        quick.or_else(|| {
+            let value = normal_form(subst, rules, t);
+            (value.is_true() || value.is_false()).then(|| value.is_true())
+        })
+    };
+    let is_false = |t: &Term| truth(t) == Some(false);
+    let is_true = |t: &Term| truth(t) == Some(true);
     let mut part = statement.clone();
     let mut choices = Vec::new();
     // Unfolding a definition is worth showing only if it exposes

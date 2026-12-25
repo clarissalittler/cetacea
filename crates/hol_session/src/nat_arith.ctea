@@ -1,0 +1,541 @@
+-- Numerals and arithmetic behind the scenes. Nothing here is meant to be
+-- cited by hand: `decide` computes with the `Nat.num_` lemmas, and `arith`
+-- builds its proofs from the `Nat.arith_` ones.
+--
+-- A number up to 500 is a tower of successors. A larger one is written in
+-- binary: `bit0(n)` is `n + n` and `bit1(n)` is `n + n + 1`, ending at 1.
+-- Both are ordinary definitions, so a big number is a term like any other
+-- and nothing about it has to be trusted.
+
+def Nat.bit0 (n : Nat) : Nat := add(n, n)
+def Nat.bit1 (n : Nat) : Nat := succ(add(n, n))
+
+theorem Nat.num_succ_one : succ(1) = Nat.bit0(1) := by
+  refl
+
+theorem Nat.num_succ_bit0 (a : Nat) : succ(Nat.bit0(a)) = Nat.bit1(a) := by
+  refl
+
+theorem Nat.num_succ_bit1 (a : Nat) : succ(Nat.bit1(a)) = Nat.bit0(succ(a)) := by
+  refl
+
+theorem Nat.num_zero_add (a : Nat) : add(0, a) = a := by
+  refl
+
+theorem Nat.num_add_zero (a : Nat) : add(a, 0) = a := by
+  refl
+
+theorem Nat.num_one_add (a : Nat) : add(1, a) = succ(a) := by
+  refl
+
+theorem Nat.num_add_one (a : Nat) : add(a, 1) = succ(a) := by
+  refl
+
+theorem Nat.num_add_swap (a b c d : Nat) : add(add(a, b), add(c, d)) = add(add(a, c), add(b, d)) := by
+  simp [Nat.add_assoc_lemma, Nat.add_comm_lemma, Nat.add_left_comm_lemma]
+  refl
+
+theorem Nat.num_add_00 (a b : Nat) : add(Nat.bit0(a), Nat.bit0(b)) = Nat.bit0(add(a, b)) := by
+  simp
+  exact Nat.num_add_swap
+
+theorem Nat.num_add_01 (a b : Nat) : add(Nat.bit0(a), Nat.bit1(b)) = Nat.bit1(add(a, b)) := by
+  simp
+  exact Nat.num_add_swap
+
+theorem Nat.num_add_10 (a b : Nat) : add(Nat.bit1(a), Nat.bit0(b)) = Nat.bit1(add(a, b)) := by
+  simp
+  exact Nat.num_add_swap
+
+theorem Nat.num_add_11 (a b : Nat) : add(Nat.bit1(a), Nat.bit1(b)) = Nat.bit0(succ(add(a, b))) := by
+  simp
+  exact Nat.num_add_swap
+
+theorem Nat.num_zero_mul (a : Nat) : mul(0, a) = 0 := by
+  refl
+
+theorem Nat.num_mul_zero (a : Nat) : mul(a, 0) = 0 := by
+  refl
+
+theorem Nat.num_one_mul (a : Nat) : mul(1, a) = a := by
+  refl
+
+theorem Nat.num_mul_one (a : Nat) : mul(a, 1) = a := by
+  refl
+
+theorem Nat.arith_add_mul (a b c : Nat) : mul(add(a, b), c) = add(mul(a, c), mul(b, c)) := by
+  induction a with
+  | zero =>
+      refl
+  | succ k ih =>
+      simp
+      rewrite -> ih
+      rewrite -> Nat.add_assoc_lemma
+      refl
+
+theorem Nat.num_mul_bit0 (a b : Nat) : mul(Nat.bit0(a), b) = Nat.bit0(mul(a, b)) := by
+  simp
+  exact Nat.arith_add_mul
+
+theorem Nat.num_mul_bit1 (a b : Nat) : mul(Nat.bit1(a), b) = add(Nat.bit0(mul(a, b)), b) := by
+  simp
+  rewrite -> Nat.arith_add_mul
+  exact Nat.add_comm_lemma
+
+theorem Nat.arith_le_add (a b : Nat) : le(a, add(a, b)) := by
+  induction a with
+  | zero =>
+      simp
+      trivial
+  | succ k ih =>
+      simp
+      exact ih
+
+theorem Nat.arith_le_witness (a : Nat) : forall b : Nat, le(a, b) -> exists c : Nat, b = add(a, c) := by
+  induction a with
+  | zero =>
+      intro b
+      intro h
+      exists b
+      refl
+  | succ k ih =>
+      intro b
+      cases b with
+      | zero =>
+          intro h
+          simp at h
+          contradiction
+      | succ m =>
+          intro h
+          simp at h
+          obtain c hc := ih m h
+          exists c
+          rewrite -> hc
+          refl
+
+theorem Nat.arith_no_gap (a : Nat) : forall b : Nat, le(add(a, succ(b)), a) -> False := by
+  induction a with
+  | zero =>
+      intro b
+      intro h
+      simp at h
+      exact h
+  | succ k ih =>
+      intro b
+      intro h
+      apply ih b
+      simp at h
+      simp
+      exact h
+
+theorem Nat.num_le_true (a b c : Nat) : add(a, c) = b -> (le(a, b) <-> True) := by
+  intro h
+  split
+  intro g
+  trivial
+  intro g
+  rewrite <- h
+  exact Nat.arith_le_add
+
+theorem Nat.num_le_false (a b c : Nat) : add(b, succ(c)) = a -> (le(a, b) <-> False) := by
+  intro h
+  split
+  intro g
+  apply Nat.arith_no_gap {a := b} c
+  rewrite -> h
+  exact g
+  intro g
+  contradiction
+
+theorem Nat.num_eq_false_below (a b c : Nat) : add(a, succ(c)) = b -> (a = b <-> False) := by
+  intro h
+  split
+  intro g
+  apply Nat.arith_no_gap {a := a} c
+  rewrite -> h
+  rewrite <- g
+  rewrite <- Nat.num_add_zero {a := a}
+  exact Nat.arith_le_add
+  intro g
+  contradiction
+
+theorem Nat.num_eq_false_above (a b c : Nat) : add(b, succ(c)) = a -> (a = b <-> False) := by
+  intro h
+  split
+  intro g
+  apply Nat.arith_no_gap {a := b} c
+  rewrite -> h
+  rewrite -> g
+  rewrite <- Nat.num_add_zero {a := b}
+  exact Nat.arith_le_add
+  intro g
+  contradiction
+
+theorem Nat.arith_add_sub (a : Nat) : forall b : Nat, sub(add(a, b), a) = b := by
+  induction a with
+  | zero =>
+      intro b
+      refl
+  | succ k ih =>
+      intro b
+      simp
+      exact ih b
+
+theorem Nat.arith_sub_add (a : Nat) : forall b : Nat, sub(a, add(a, b)) = 0 := by
+  induction a with
+  | zero =>
+      intro b
+      refl
+  | succ k ih =>
+      intro b
+      simp
+      exact ih b
+
+theorem Nat.num_sub_of (a b c : Nat) : add(b, c) = a -> sub(a, b) = c := by
+  intro h
+  rewrite <- h
+  exact Nat.arith_add_sub {a := b} c
+
+theorem Nat.num_sub_zero_of (a b c : Nat) : add(a, c) = b -> sub(a, b) = 0 := by
+  intro h
+  rewrite <- h
+  exact Nat.arith_sub_add {a := a} c
+
+theorem Nat.num_pred_zero : pred(0) = 0 := by
+  refl
+
+theorem Nat.num_pred_of (a c : Nat) : succ(c) = a -> pred(a) = c := by
+  intro h
+  rewrite <- h
+  refl
+
+-- The shapes `arith` works with. A sum is kept as `c1 * m1 + (c2 * m2 +
+-- ... + k)`: each `ci` a numeral, each `mi` a product of atoms, `k` a
+-- numeral. `arith` looks these up as `<Type>.arith_<name>`, so another
+-- number type gets the tactic by proving the same list for itself.
+
+theorem Nat.arith_add_assoc (a b c : Nat) : add(add(a, b), c) = add(a, add(b, c)) := by
+  exact Nat.add_assoc_lemma
+
+theorem Nat.arith_add_left_comm (a b c : Nat) : add(a, add(b, c)) = add(b, add(a, c)) := by
+  exact Nat.add_left_comm_lemma
+
+theorem Nat.arith_zero_add (a : Nat) : add(0, a) = a := by
+  refl
+
+theorem Nat.arith_add_zero (a : Nat) : add(a, 0) = a := by
+  refl
+
+theorem Nat.arith_zero_mul (a : Nat) : mul(0, a) = 0 := by
+  refl
+
+theorem Nat.arith_mul_comm (a b : Nat) : mul(a, b) = mul(b, a) := by
+  induction a with
+  | zero =>
+      refl
+  | succ k ih =>
+      simp
+      rewrite -> ih
+      refl
+
+theorem Nat.arith_mul_add (a b c : Nat) : mul(a, add(b, c)) = add(mul(a, b), mul(a, c)) := by
+  rewrite -> Nat.arith_mul_comm {a := a; b := add(b, c)}
+  rewrite -> Nat.arith_add_mul
+  rewrite -> Nat.arith_mul_comm {a := b; b := a}
+  rewrite -> Nat.arith_mul_comm {a := c; b := a}
+  refl
+
+theorem Nat.arith_mul_assoc (a b c : Nat) : mul(mul(a, b), c) = mul(a, mul(b, c)) := by
+  induction a with
+  | zero =>
+      refl
+  | succ k ih =>
+      simp
+      rewrite -> Nat.arith_add_mul
+      rewrite -> ih
+      refl
+
+theorem Nat.arith_mul_left_comm (a b c : Nat) : mul(a, mul(b, c)) = mul(b, mul(a, c)) := by
+  rewrite <- Nat.arith_mul_assoc {a := a; b := b; c := c}
+  rewrite -> Nat.arith_mul_comm {a := a; b := b}
+  exact Nat.arith_mul_assoc
+
+theorem Nat.arith_atom (x : Nat) : x = add(mul(1, x), 0) := by
+  refl
+
+theorem Nat.arith_merge (a b m p q : Nat)
+  : add(add(mul(a, m), p), add(mul(b, m), q)) = add(mul(add(a, b), m), add(p, q)) := by
+  rewrite -> Nat.arith_add_mul
+  exact Nat.num_add_swap
+
+theorem Nat.arith_scale (c d m p : Nat)
+  : mul(c, add(mul(d, m), p)) = add(mul(mul(c, d), m), mul(c, p)) := by
+  rewrite -> Nat.arith_mul_add
+  rewrite -> Nat.arith_mul_assoc
+  refl
+
+theorem Nat.arith_mono_scale (c m d n p : Nat)
+  : mul(mul(c, m), add(mul(d, n), p)) = add(mul(mul(c, d), mul(m, n)), mul(mul(c, m), p)) := by
+  rewrite -> Nat.arith_mul_add
+  rewrite -> Nat.arith_mul_assoc {a := c; b := m; c := mul(d, n)}
+  rewrite -> Nat.arith_mul_left_comm {a := m; b := d; c := n}
+  rewrite -> Nat.arith_mul_assoc {a := c; b := d; c := mul(m, n)}
+  refl
+
+theorem Nat.arith_mono_const (c m k : Nat) : mul(mul(c, m), k) = add(mul(mul(c, k), m), 0) := by
+  simp
+  rewrite -> Nat.arith_mul_assoc
+  rewrite -> Nat.arith_mul_assoc
+  rewrite -> Nat.arith_mul_comm {a := m; b := k}
+  refl
+
+theorem Nat.arith_le_cancel_left (c : Nat) : forall a b : Nat, le(add(c, a), add(c, b)) <-> le(a, b) := by
+  induction c with
+  | zero =>
+      intro a
+      intro b
+      refl
+  | succ k ih =>
+      intro a
+      intro b
+      simp
+      exact ih a b
+
+theorem Nat.arith_le_cancel (a b c : Nat) : le(add(a, c), add(b, c)) <-> le(a, b) := by
+  rewrite -> Nat.add_comm_lemma {n := a; m := c}
+  rewrite -> Nat.add_comm_lemma {n := b; m := c}
+  exact Nat.arith_le_cancel_left {c := c} a b
+
+theorem Nat.arith_le_trans (a b c : Nat) : le(a, b) -> le(b, c) -> le(a, c) := by
+  intro h
+  intro g
+  obtain x hx := Nat.arith_le_witness {a := a} b h
+  obtain y hy := Nat.arith_le_witness {a := b} c g
+  rewrite -> hy
+  rewrite -> hx
+  rewrite -> Nat.add_assoc_lemma
+  exact Nat.arith_le_add
+
+theorem Nat.arith_le_comb (a b c d : Nat) : le(a, b) -> le(c, d) -> le(add(a, c), add(b, d)) := by
+  intro h
+  intro g
+  apply Nat.arith_le_trans {b := add(b, c)}
+  rewrite -> Nat.arith_le_cancel
+  exact h
+  rewrite -> Nat.arith_le_cancel_left
+  exact g
+
+theorem Nat.arith_le_self (a : Nat) : le(a, a) := by
+  have h : le(a, add(a, 0)) := by
+    exact Nat.arith_le_add
+  simp at h
+  exact h
+
+theorem Nat.arith_le_scale (k a b : Nat) : le(a, b) -> le(mul(k, a), mul(k, b)) := by
+  intro h
+  induction k with
+  | zero =>
+      simp
+      trivial
+  | succ n ih =>
+      simp
+      apply Nat.arith_le_comb
+      exact h
+      exact ih
+
+theorem Nat.arith_le_of_eq (a b : Nat) : a = b -> le(a, b) := by
+  intro h
+  rewrite -> h
+  exact Nat.arith_le_self
+
+theorem Nat.arith_ge_of_eq (a b : Nat) : a = b -> le(b, a) := by
+  intro h
+  rewrite -> h
+  exact Nat.arith_le_self
+
+theorem Nat.arith_antisymm (a : Nat) : forall b : Nat, le(a, b) -> le(b, a) -> a = b := by
+  induction a with
+  | zero =>
+      intro b
+      cases b with
+      | zero =>
+          intro h
+          intro g
+          refl
+      | succ m =>
+          intro h
+          intro g
+          simp at g
+          contradiction
+  | succ k ih =>
+      intro b
+      cases b with
+      | zero =>
+          intro h
+          simp at h
+          contradiction
+      | succ m =>
+          intro h
+          intro g
+          simp at h
+          simp at g
+          rewrite -> ih m h g
+          refl
+
+theorem Nat.arith_eq_cancel (a b c : Nat) : (add(a, c) = add(b, c)) <-> a = b := by
+  split
+  intro h
+  apply Nat.arith_antisymm
+  rewrite <- Nat.arith_le_cancel {c := c}
+  rewrite -> h
+  exact Nat.arith_le_self
+  rewrite <- Nat.arith_le_cancel {c := c}
+  rewrite -> h
+  exact Nat.arith_le_self
+  intro h
+  rewrite -> h
+  refl
+
+theorem Nat.arith_lt_iff_le (a b : Nat) : lt(a, b) <-> le(add(a, 1), b) := by
+  unfold lt
+  simp
+  refl
+
+theorem Nat.arith_total (a : Nat) : forall b : Nat, le(a, b) \/ le(add(b, 1), a) := by
+  induction a with
+  | zero =>
+      intro b
+      left
+      simp
+      trivial
+  | succ k ih =>
+      intro b
+      cases b with
+      | zero =>
+          right
+          simp
+          trivial
+      | succ m =>
+          simp
+          have h := ih m
+          simp at h
+          exact h
+
+theorem Nat.arith_tighten (g r a b : Nat)
+  : le(mul(g, a), add(mul(g, b), r)) -> le(add(r, 1), g) -> le(a, b) := by
+  intro h
+  intro small
+  cases Nat.arith_total {a := a} b with
+  | left yes =>
+      exact yes
+  | right no =>
+      exfalso
+      obtain c hc := Nat.arith_le_witness {a := add(b, 1)} a no
+      obtain d hd := Nat.arith_le_witness {a := add(r, 1)} g small
+      apply Nat.arith_no_gap {a := add(mul(g, b), r)} add(d, mul(g, c))
+      apply Nat.arith_le_trans {b := mul(g, a)}
+      apply Nat.arith_le_of_eq
+      rewrite -> hc
+      rewrite -> Nat.arith_mul_add
+      rewrite -> Nat.arith_mul_add
+      simp
+      have e : mul(g, 1) = add(r, succ(d)) := by
+        simp
+        rewrite -> hd
+        simp
+        refl
+      simp at e
+      rewrite -> Nat.arith_add_assoc {a := mul(g, b); b := r; c := add(d, mul(g, c))}
+      rewrite <- Nat.arith_add_assoc {a := r; b := d; c := mul(g, c)}
+      rewrite <- Nat.add_succ_right_lemma
+      rewrite -> Nat.arith_add_assoc {a := mul(g, b); b := g; c := mul(g, c)}
+      have f : succ(add(add(r, d), mul(g, c))) = add(g, mul(g, c)) := by
+        rewrite -> e
+        simp
+        refl
+      rewrite -> f
+      refl
+      exact h
+
+theorem Nat.arith_nonneg (a : Nat) : le(0, a) := by
+  simp
+  trivial
+
+theorem Nat.arith_fact_sub (a b : Nat)
+  : (le(a, b) /\ sub(a, b) = 0) \/ a = add(b, sub(a, b)) := by
+  cases Nat.arith_total {a := a} b with
+  | left h =>
+      left
+      split
+      exact h
+      obtain c hc := Nat.arith_le_witness {a := a} b h
+      rewrite -> hc
+      exact Nat.arith_sub_add {a := a} c
+  | right h =>
+      right
+      obtain c hc := Nat.arith_le_witness {a := add(b, 1)} a h
+      have e : a = add(b, succ(c)) := by
+        rewrite -> hc
+        simp
+        refl
+      rewrite all -> e
+      rewrite -> Nat.arith_add_sub {a := b} succ(c)
+      refl
+
+theorem Nat.arith_succ_add (a : Nat) : succ(a) = add(a, 1) := by
+  refl
+
+theorem Nat.arith_ne_cases (a b : Nat)
+  : not (a = b) -> le(add(a, 1), b) \/ le(add(b, 1), a) := by
+  intro h
+  cases Nat.arith_total {a := a} b with
+  | left up =>
+      cases Nat.arith_total {a := b} a with
+      | left down =>
+          exfalso
+          apply h
+          exact Nat.arith_antisymm b up down
+      | right gap =>
+          left
+          exact gap
+  | right gap =>
+      right
+      exact gap
+
+theorem Nat.arith_eq_cases (a b : Nat)
+  : a = b \/ (le(add(a, 1), b) \/ le(add(b, 1), a)) := by
+  cases Nat.arith_total {a := a} b with
+  | left up =>
+      cases Nat.arith_total {a := b} a with
+      | left down =>
+          left
+          exact Nat.arith_antisymm b up down
+      | right gap =>
+          right
+          left
+          exact gap
+  | right gap =>
+      right
+      right
+      exact gap
+
+theorem Nat.arith_total_lt (a b : Nat) : lt(a, b) \/ le(b, a) := by
+  cases Nat.arith_total {a := b} a with
+  | left h =>
+      right
+      exact h
+  | right h =>
+      left
+      rewrite -> Nat.arith_lt_iff_le
+      exact h
+
+theorem Nat.arith_fact_pred (a : Nat) : (a = 0 /\ pred(a) = 0) \/ a = add(pred(a), 1) := by
+  cases a with
+  | zero =>
+      left
+      split
+      refl
+      refl
+  | succ k =>
+      right
+      refl

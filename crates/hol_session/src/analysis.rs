@@ -366,6 +366,8 @@ fn explain_step(text: &str, before: &[GoalView], after: &[GoalView], by_hand: bo
         "decide" => {
             "The goal has no unknowns, and evaluating it gives `True`, so it is done.".to_string()
         }
+        "arith" => "Adding up the equations and inequalities in the context gives this goal, so it is done."
+            .to_string(),
         "assumption" => format!("A hypothesis already states `{target}`."),
         "contradiction" => "The hypotheses are contradictory, so anything follows.".to_string(),
         "exfalso" => "It suffices to derive a contradiction: the goal becomes `False`.".to_string(),
@@ -421,6 +423,10 @@ fn candidates(goal: &Goal, env: &Env) -> Vec<(String, String)> {
             "the goal has no unknowns: evaluate it".to_string(),
         ));
     }
+    out.push((
+        "arith".to_string(),
+        "it follows from the hypotheses by arithmetic".to_string(),
+    ));
     out.push((
         "assumption".to_string(),
         "a hypothesis matches the goal".to_string(),
@@ -489,7 +495,7 @@ fn candidates(goal: &Goal, env: &Env) -> Vec<(String, String)> {
     let Some((head, _)) = target.strip_app().0.as_const() else {
         return out;
     };
-    for info in env.theorems() {
+    for info in env.theorems().filter(|info| !info.is_internal()) {
         let mut conclusion = &info.statement;
         while let Some((_, next)) = conclusion.dest_imp() {
             conclusion = next;

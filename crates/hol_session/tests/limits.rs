@@ -103,18 +103,23 @@ fn ordinary_nesting_is_unaffected() {
 }
 
 #[test]
-fn numerals_have_a_stated_limit() {
-    let ok = check("logic fol_nat\ntheorem t : 500 = 500 := by\n  refl\n".to_string());
-    assert!(ok.ok, "{}", ok.first_error);
-    let too_big = check("logic fol_nat\ntheorem t : 1000000 = 1000000 := by\n  refl\n".to_string());
-    assert_eq!(
-        too_big.first_error,
-        "the numeral `1000000` is too large to check"
+fn large_numerals_compute() {
+    // Past 500 a numeral is written in binary, so its size no longer
+    // decides how deep a term is.
+    let result = check(
+        "logic fol_nat\n\
+         theorem a : 500 = 500 := by\n  refl\n\n\
+         theorem b : 499 + 2 = 501 := by\n  refl\n\n\
+         theorem c : 1000000 * 1000000 = 1000000000000 := by\n  refl\n\n\
+         theorem d : 700 - 699 = 1 /\\ 700 < 701 /\\ not (701 <= 700) := by\n  decide\n\n\
+         theorem e (n : Nat) : n + 30 * 30 = 900 + n := by\n  simp\n  exact Nat.add_comm_lemma\n"
+            .to_string(),
     );
-    assert!(
-        too_big.first_note.contains("numerals up to 500"),
-        "{}",
-        too_big.first_note
+    assert!(result.ok, "{} / {}", result.first_error, result.first_note);
+    let wrong = check("logic fol_nat\ntheorem t : 600 + 600 = 1201 := by\n  refl\n".to_string());
+    assert_eq!(
+        wrong.first_error,
+        "theorem `t` failed: `refl` failed: after computation the two sides are `1200` and `1201`, which differ"
     );
 }
 

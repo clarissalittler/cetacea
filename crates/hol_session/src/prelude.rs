@@ -136,6 +136,9 @@ theorem Nat.le_succ_succ_lemma (n m : Nat) : le(succ(n), succ(m)) <-> le(n, m) :
   exact h
 ";
 
+/// Binary numerals and the lemmas behind `decide` and `arith` on `Nat`.
+pub const NAT_ARITH_SOURCE: &str = include_str!("nat_arith.ctea");
+
 /// Lemmas registered as `simp` rules, in order.
 const SIMP_LEMMAS: &[&str] = &[
     "Nat.add_zero_right_lemma",
@@ -217,6 +220,7 @@ fn install_nat(env: &mut Env) -> Result<(), String> {
     let fs = VirtualFs::default();
     let mut session = Session::with_env(&fs, Options::default(), env.clone());
     session.check_source(Some("prelude/nat.ctea"), NAT_PRELUDE_SOURCE);
+    session.check_source(Some("prelude/nat_arith.ctea"), NAT_ARITH_SOURCE);
     let (checked_env, diagnostics) = session.into_parts();
     if let Some(error) = diagnostics
         .iter()
@@ -239,5 +243,8 @@ fn install_nat(env: &mut Env) -> Result<(), String> {
         }
     }
     env.set_opaque(Name::new("le"));
+    // Numerals past the successor towers; the numeral rules compute them.
+    env.set_opaque(Name::new(hol_elab::num::BIT0));
+    env.set_opaque(Name::new(hol_elab::num::BIT1));
     Ok(())
 }

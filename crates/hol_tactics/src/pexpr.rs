@@ -172,7 +172,12 @@ impl<'a> ProofCtx<'a> {
     /// A note for an unknown proof name: the import alias that owns it,
     /// or the closest hypothesis or theorem name.
     fn suggest_name(&self, name: &str, hyps: &[String]) -> Option<String> {
-        let theorems: Vec<String> = self.env.theorems().map(|t| t.name.to_string()).collect();
+        let theorems: Vec<String> = self
+            .env
+            .theorems()
+            .filter(|t| !t.is_internal())
+            .map(|t| t.name.to_string())
+            .collect();
         // `add_comm` after `import ... as nat` is `nat.add_comm`.
         if !name.contains('.') {
             let owners: Vec<&String> = theorems

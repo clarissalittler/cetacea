@@ -1,8 +1,11 @@
 //! The tactic engine of Cetacea 2: goals, proof states, proof
 //! expressions, unification, conversions, and the tactic interpreter.
 
+pub mod arith;
 pub mod conv;
 pub mod decide;
+pub mod eval;
+pub mod num;
 pub mod pexpr;
 pub mod proof;
 pub mod simp_rules;

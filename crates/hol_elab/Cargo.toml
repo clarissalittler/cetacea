@@ -6,3 +6,4 @@ edition = "2021"
 [dependencies]
 hol_kernel = { path = "../hol_kernel" }
 hol_syntax = { path = "../hol_syntax" }
+num-bigint = { version = "0.4", default-features = false, features = ["std"] }

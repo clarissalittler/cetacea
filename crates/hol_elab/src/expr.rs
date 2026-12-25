@@ -16,12 +16,6 @@ use crate::env::{ConstInfo, Env, SymbolKind};
 use crate::print::print_term;
 use crate::types::{elab_type, TypePosition, TypeScope, Unifier};
 
-/// The largest numeral literal accepted. Numbers are successor towers,
-/// and every traversal of a term is recursive, so a numeral's size is a
-/// stack depth; this keeps literals within what the browser build's
-/// stack can carry.
-pub const MAX_NUMERAL: u64 = 500;
-
 /// Term variables in scope, innermost last, plus the type variables.
 #[derive(Clone, Debug, Default)]
 pub struct Scope {
@@ -390,37 +384,22 @@ impl<'e> Elab<'e> {
         Err(diag)
     }
 
-    fn numeral(&mut self, n: u64, span: Span) -> Result<Term> {
+    fn numeral(&mut self, n: u128, span: Span) -> Result<Term> {
         if self.tier() < Tier::FolNat {
             return Err(
                 Diagnostic::new(span, format!("the numeral `{n}` needs natural numbers"))
                     .note("add `logic fol_nat` at the top of the file to enable `Nat`"),
             );
         }
-        let (Some(zero), Some(succ)) = (
-            self.env.constant("zero").cloned(),
-            self.env.constant("succ").cloned(),
-        ) else {
+        if self.env.constant("zero").is_none() {
             fail!(
                 span,
                 "natural numbers are not available: `Nat` is not declared"
             );
-        };
-        if n > MAX_NUMERAL {
-            return Err(Diagnostic::new(
-                span,
-                format!("the numeral `{n}` is too large to check"),
-            )
-            .note(format!(
-                "a number is built from `zero` by applying `succ`, one application per unit, so the checker supports numerals up to {MAX_NUMERAL}"
-            )));
         }
-        let mut term = self.constant_term(&zero);
-        let succ = self.constant_term(&succ);
-        for _ in 0..n {
-            term = self.app(&succ, &term, span)?;
-        }
-        Ok(term)
+        crate::num::Digits::new(self.env.theory())
+            .and_then(|digits| digits.numeral(&n.into()))
+            .map_err(|e| Diagnostic::new(span, e.message))
     }
 
     fn application(

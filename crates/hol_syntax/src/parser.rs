@@ -778,6 +778,7 @@ fn parse_tactic_line(tokens: &[Token], span: Span) -> Result<TacticKind> {
         "apply" => TacticKind::Apply(p.parse_proof_expr()?),
         "trivial" => TacticKind::Trivial,
         "decide" => TacticKind::Decide,
+        "arith" => TacticKind::Arith(p.parse_proof_list()?),
         "assumption" => TacticKind::Assumption,
         "split" | "constructor" => TacticKind::Split,
         "left" => TacticKind::Left,
@@ -815,18 +816,7 @@ fn parse_tactic_line(tokens: &[Token], span: Span) -> Result<TacticKind> {
             TacticKind::Unfold(name, at)
         }
         "simp" => {
-            let mut rules = Vec::new();
-            if p.eat(&Tok::LBracket) {
-                if !p.at(&Tok::RBracket) {
-                    loop {
-                        rules.push(p.parse_proof_expr()?);
-                        if !p.eat(&Tok::Comma) {
-                            break;
-                        }
-                    }
-                }
-                p.expect(&Tok::RBracket)?;
-            }
+            let rules = p.parse_proof_list()?;
             let target = if p.eat_ident("at") {
                 if p.eat(&Tok::Star) {
                     SimpTarget::All
@@ -925,6 +915,7 @@ pub const TACTIC_NAMES: &[&str] = &[
     "apply",
     "trivial",
     "decide",
+    "arith",
     "assumption",
     "split",
     "constructor",
@@ -1614,6 +1605,23 @@ impl<'a> Parser<'a> {
     }
 
     // ---- proof expressions ----
+
+    /// An optional `[p, q, ...]` after `simp` or `arith`.
+    fn parse_proof_list(&mut self) -> Result<Vec<ProofExpr>> {
+        let mut proofs = Vec::new();
+        if self.eat(&Tok::LBracket) {
+            if !self.at(&Tok::RBracket) {
+                loop {
+                    proofs.push(self.parse_proof_expr()?);
+                    if !self.eat(&Tok::Comma) {
+                        break;
+                    }
+                }
+            }
+            self.expect(&Tok::RBracket)?;
+        }
+        Ok(proofs)
+    }
 
     pub fn parse_proof_expr(&mut self) -> Result<ProofExpr> {
         self.nested(Self::parse_proof_expr_level)
