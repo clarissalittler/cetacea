@@ -1403,16 +1403,12 @@ impl<'a> Parser<'a> {
 
     /// Application: `f(a, b)`, possibly repeated.
     pub fn parse_app(&mut self) -> Result<Expr> {
-        let prefix = match self.peek().map(|token| (&token.tok, token.span)) {
-            Some((Tok::PowerSet, span)) => Some(("powerset", span)),
-            Some((Tok::BigCup, span)) => Some(("bigunion", span)),
-            Some((Tok::BigCap, span)) => Some(("biginter", span)),
-            _ => None,
-        };
-        if let Some((name, span)) = prefix {
-            self.pos += 1;
-            let family = self.nested(|p| p.parse_app())?;
-            return Ok(set_operation(Ident::new(name, span), vec![family]));
+        if let Some(token) = self.peek() {
+            if let Some(name) = prefix_operation(&token.tok) {
+                self.pos += 1;
+                let operand = self.nested(|p| p.parse_app())?;
+                return Ok(set_operation(Ident::new(name, token.span), vec![operand]));
+            }
         }
         if let Some(Token {
             tok: Tok::Ident(name),
@@ -1654,7 +1650,15 @@ impl<'a> Parser<'a> {
     fn starts_proof_atom(&self) -> bool {
         matches!(
             self.peek().map(|t| &t.tok),
-            Some(Tok::Ident(_) | Tok::Num(_) | Tok::LParen | Tok::LBrace)
+            Some(
+                Tok::Ident(_)
+                    | Tok::Num(_)
+                    | Tok::LParen
+                    | Tok::LBrace
+                    | Tok::PowerSet
+                    | Tok::BigCup
+                    | Tok::BigCap
+            )
         ) && !self.at_ident("at")
             && !self.at_ident("with")
     }
@@ -1684,6 +1688,12 @@ impl<'a> Parser<'a> {
                 }
             }
             Tok::Num(_) | Tok::LBrace => ProofExpr::Term(self.parse_app()?),
+            Tok::PowerSet | Tok::BigCup | Tok::BigCap => {
+                let name = Ident::new(prefix_operation(&token.tok).expect("a prefix"), token.span);
+                self.pos += 1;
+                let operand = self.nested(|p| p.parse_proof_atom())?;
+                ProofExpr::Term(set_operation(name, vec![as_term(operand)?]))
+            }
             Tok::LParen => {
                 // Try a parenthesized proof expression first, then fall
                 // back to a term such as `(x = y)`.
@@ -1692,7 +1702,12 @@ impl<'a> Parser<'a> {
                 let as_proof = self
                     .parse_proof_expr()
                     .ok()
-                    .filter(|_| self.at(&Tok::RParen));
+                    .filter(|_| self.at(&Tok::RParen))
+                    // `(A ∩ B)ᶜ` is a set.
+                    .filter(|_| {
+                        self.peek_at(1)
+                            .is_none_or(|next| next.tok != Tok::Complement)
+                    });
                 match as_proof {
                     Some(inner) => {
                         let close = self.expect(&Tok::RParen)?;
@@ -1717,6 +1732,11 @@ impl<'a> Parser<'a> {
                 )
             }
         };
+        while let Some(token) = self.peek().filter(|token| token.tok == Tok::Complement) {
+            self.pos += 1;
+            let name = Ident::new("compl", token.span);
+            atom = ProofExpr::Term(set_operation(name, vec![as_term(atom)?]));
+        }
         // Postfix `.left` / `.right` after a parenthesized expression.
         while self.at(&Tok::Dot) {
             let Some(Token {
@@ -1821,6 +1841,25 @@ fn split_projections(name: &str, span: Span) -> ProofExpr {
         expr = ProofExpr::Proj(Box::new(expr), projection, span);
     }
     expr
+}
+
+/// The operations written before a set or a family.
+fn prefix_operation(tok: &Tok) -> Option<&'static str> {
+    match tok {
+        Tok::PowerSet => Some("powerset"),
+        Tok::BigCup => Some("bigunion"),
+        Tok::BigCap => Some("biginter"),
+        _ => None,
+    }
+}
+
+/// An argument that has turned out to be part of a term.
+fn as_term(atom: ProofExpr) -> Result<Expr> {
+    match atom {
+        ProofExpr::Name(ident) => Ok(Expr::Var(ident)),
+        ProofExpr::Term(expr) => Ok(expr),
+        other => err(other.span(), "expected a set, found a proof"),
+    }
 }
 
 /// `A ∩ B` is another way to write `inter(A, B)`, and so on.

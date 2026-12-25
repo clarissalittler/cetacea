@@ -145,6 +145,24 @@ theorem predicates (P Q : Obj -> Prop) (h : ∀ x : Obj, P(x) → Q(x)) (a : Obj
 }
 
 #[test]
+fn sets_in_symbols_can_be_arguments() {
+    accepts(
+        "theorem t (F : Set (Set Obj)) (A B : Set Obj) (h : ∀ S : Set Obj, S ⊆ A ∩ S) : Aᶜ ⊆ A ∧ ⋃F ⊆ A ∧ (A ∩ B)ᶜ ⊆ A ∧ ∅ ⊆ A := by
+  have g : ∀ S : Set Obj, S ⊆ A := by
+    intro S x hx
+    exact (h S hx).left
+  split
+  exact g Aᶜ
+  split
+  exact g ⋃F
+  split
+  exact g (A ∩ B)ᶜ
+  exact g ∅
+",
+    );
+}
+
+#[test]
 fn false_statements_about_sets_get_a_small_example() {
     for (statement, example) in [
         ("(A B : Set Obj) : A ∩ B = A ∪ B", "false when 1 is the only object; A = {1}; B = ∅. "),

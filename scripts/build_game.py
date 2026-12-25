@@ -1,20 +1,22 @@
 #!/usr/bin/env python3
-"""Build the Number Worlds game from the level files in `game/worlds`.
+"""Build the games from their level files.
 
-    python3 scripts/build_game.py                  # rewrite web2/game-data.js
+    python3 scripts/build_game.py                  # rewrite the game data
     python3 scripts/build_game.py --check          # fail if it is stale (CI)
     python3 scripts/build_game.py --solutions FILE # check a private solutions file
 
-The level files are the only thing to edit. From them this writes
-`web2/game-data.js`, the worlds and levels the browser plays, after
-making sure that the checker accepts every statement. The grader
+There are two games, described in GAMES below. The level files are the
+only thing to edit. From them this writes the worlds and levels the
+browser plays, after making sure that the checker accepts every
+statement. The grader
 (`scripts/grade_game.py`) reads the level files directly.
 
 Solutions are not kept in this repository, because it is public and the
 game is meant to be assigned. A solutions file has one `@level` line per
 level, followed by its tactics; `--solutions` checks that each one passes
-with only the tactics and theorems its level has unlocked. The format of
-the level files is described in `docs/NUMBER_WORLDS.md`.
+with only the tactics and theorems its level has unlocked. The file has
+to cover every game that it mentions. The format of the level files is
+described in `docs/NUMBER_WORLDS.md`.
 """
 
 from __future__ import annotations
@@ -30,12 +32,32 @@ import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-WORLDS = ROOT / "game" / "worlds"
-DATA = ROOT / "web2" / "game-data.js"
 CHECKER = ROOT / "target" / "debug" / "cetacea2"
 
-TITLE = "Number Worlds"
-HEADER = "logic fol_nat\nimport std/numbers.ctea\n"
+# `header` starts every file of the game that is checked. `options` is how
+# the browser asks for the same rules as `flags` does here.
+GAMES = {
+    "sets": {
+        "title": "Logic and Set Worlds",
+        "worlds": ROOT / "game" / "sets",
+        "data": ROOT / "web2" / "sets-data.js",
+        "file": "set-worlds.ctea",
+        "header": "logic hol\nmode classical\nsort Obj\n",
+        "library": None,
+        "flags": ["--symbols"],
+        "options": {"symbols": True},
+    },
+    "numbers": {
+        "title": "Number Worlds",
+        "worlds": ROOT / "game" / "worlds",
+        "data": ROOT / "web2" / "game-data.js",
+        "file": "number-worlds.ctea",
+        "header": "logic fol_nat\nimport std/numbers.ctea\n",
+        "library": ROOT / "lib" / "numbers.ctea",
+        "flags": ["--arithmetic-by-hand"],
+        "options": {"tier": "fol_nat", "policy": {"arithmetic_by_hand": True}},
+    },
+}
 LEVEL_FIELDS = ("theorem", "tactics", "theorems", "locks")
 
 
@@ -127,16 +149,30 @@ def parse_world(path: Path) -> dict:
     return world
 
 
-def library_statements() -> dict[str, str]:
-    source = (ROOT / "lib" / "numbers.ctea").read_text(encoding="utf-8")
+def library_statements(path: Path | None) -> dict[str, str]:
+    source = path.read_text(encoding="utf-8") if path else ""
     found = re.findall(r"^theorem (\w+)\s*(.*?) := by$", source, re.M | re.S)
     return {name: re.sub(r"\s+", " ", rest) for name, rest in found}
 
 
 def load() -> list[dict]:
-    worlds = [parse_world(path) for path in sorted(WORLDS.glob("*.md"))]
-    library = library_statements()
-    seen: set[str] = set(library)
+    """Every game: its entry in GAMES, with `id` and the worlds read in."""
+    games = []
+    seen: set[str] = set()
+    for ident, entry in GAMES.items():
+        worlds = [parse_world(path) for path in sorted(entry["worlds"].glob("*.md"))]
+        library = library_statements(entry["library"])
+        # Submissions are read by level id, so no two games may share one.
+        seen |= set(library)
+        check_names(worlds, library, seen)
+        for world in worlds:
+            for level in world["levels"]:
+                level["available"] = available(worlds, world, level)
+        games.append({**entry, "id": ident, "worlds": worlds, "library": library})
+    return games
+
+
+def check_names(worlds: list[dict], library: dict[str, str], seen: set[str]) -> None:
     earlier: list[str] = []
     for world in worlds:
         for need in world["needs"]:
@@ -148,12 +184,12 @@ def load() -> list[dict]:
             seen.add(level["id"])
             for theorem in level["theorems"]:
                 if theorem not in library:
-                    raise Problem(f"{level['id']}: `{theorem}` is not in lib/numbers.ctea")
+                    raise Problem(f"{level['id']}: `{theorem}` is not in the game's library")
         earlier.append(world["id"])
-    for world in worlds:
-        for level in world["levels"]:
-            level["available"] = available(worlds, world, level)
-    return worlds
+
+
+def levels_of(game: dict) -> list[dict]:
+    return [level for world in game["worlds"] for level in world["levels"]]
 
 
 def available(worlds: list[dict], world: dict, level: dict) -> dict:
@@ -220,25 +256,24 @@ def run_checker(source: str, *arguments: str) -> dict:
     return json.loads(done.stdout)
 
 
-def check_statements(worlds: list[dict]) -> None:
+def check_statements(game: dict) -> None:
     """Every statement must be accepted, with its proof left open."""
-    levels = [level for world in worlds for level in world["levels"]]
-    source = HEADER
-    for level in levels:
+    source = game["header"]
+    for level in levels_of(game):
         source += f"\ntheorem {level['statement']} := by\n  sorry\n"
-    report = run_checker(source, "--json", "--arithmetic-by-hand")
+    report = run_checker(source, "--json", *game["flags"])
     for diagnostic in report["diagnostics"]:
         raise Problem(f"a statement was not accepted: {diagnostic['message']}")
     stated = [d["name"] for d in report["declarations"] if not d["is_imported"]]
-    if stated != [level["id"] for level in levels]:
+    if stated != [level["id"] for level in levels_of(game)]:
         raise Problem("the checker did not find every level")
 
 
-def proof_report(worlds: list[dict], level: dict, proof: list[str]) -> dict:
+def proof_report(game: dict, level: dict, proof: list[str]) -> dict:
     """The checker's report on one level's proof, with every theorem the
     level may cite stated and left open, under the level's own rules."""
-    statements = {entry["id"]: entry["statement"] for w in worlds for entry in w["levels"]}
-    source = HEADER
+    statements = {entry["id"]: entry["statement"] for entry in levels_of(game)}
+    source = game["header"]
     for name in level["available"]["levels"]:
         source += f"\ntheorem {statements[name]} := by\n  sorry\n"
     source += f"\ntheorem {level['statement']} := by\n"
@@ -246,7 +281,7 @@ def proof_report(worlds: list[dict], level: dict, proof: list[str]) -> dict:
     return run_checker(
         source,
         "--json",
-        "--arithmetic-by-hand",
+        *game["flags"],
         "--deny-axioms",
         "--allow-tactics",
         ",".join(level["available"]["tactics"]),
@@ -255,18 +290,21 @@ def proof_report(worlds: list[dict], level: dict, proof: list[str]) -> dict:
     )
 
 
-def render_data(worlds: list[dict]) -> str:
-    library = library_statements()
-    used = {t for world in worlds for level in world["levels"] for t in level["theorems"]}
+def render_data(game: dict) -> str:
+    used = {theorem for level in levels_of(game) for theorem in level["theorems"]}
     data = {
-        "title": TITLE,
-        "header": HEADER,
-        "library": {name: library[name] for name in library if name in used},
-        "worlds": worlds,
+        "id": game["id"],
+        "title": game["title"],
+        "file": game["file"],
+        "header": game["header"],
+        "options": game["options"],
+        "library": {name: text for name, text in game["library"].items() if name in used},
+        "worlds": game["worlds"],
     }
+    source = GAMES[game["id"]]["worlds"].relative_to(ROOT)
     return (
-        "// The worlds and levels of the Number Worlds game.\n"
-        "// GENERATED by scripts/build_game.py from game/worlds; do not edit by hand.\n\n"
+        f"// The worlds and levels of {game['title']}.\n"
+        f"// GENERATED by scripts/build_game.py from {source}; do not edit by hand.\n\n"
         f"export const GAME = {json.dumps(data, indent=1, ensure_ascii=False)};\n"
     )
 
@@ -282,9 +320,9 @@ def read_solutions(path: Path) -> dict[str, list[str]]:
     return solutions
 
 
-def check_level(worlds: list[dict], level: dict, proof: list[str]) -> str | None:
+def check_level(game: dict, level: dict, proof: list[str]) -> str | None:
     """Why the proof does not pass the level, or None when it does."""
-    report = proof_report(worlds, level, proof)
+    report = proof_report(game, level, proof)
     errors = [d for d in report["diagnostics"] if d["severity"] == "error"]
     if errors:
         message = errors[0]["message"].removeprefix(f"theorem `{level['id']}` failed: ")
@@ -299,26 +337,43 @@ def check_level(worlds: list[dict], level: dict, proof: list[str]) -> str | None
     return None
 
 
-def check_solutions(worlds: list[dict], path: Path) -> int:
+def check_solutions(games: list[dict], path: Path) -> int:
     solutions = read_solutions(path)
-    levels = [level for world in worlds for level in world["levels"]]
+    mentioned = [game for game in games if solutions.keys() & {l["id"] for l in levels_of(game)}]
+    jobs = [(game, level) for game in mentioned for level in levels_of(game)]
     problems = []
-    for name in solutions.keys() - {level["id"] for level in levels}:
+    for name in solutions.keys() - {level["id"] for _, level in jobs}:
         problems.append(f"{name}: there is no such level")
 
-    def one(level: dict) -> str | None:
+    def one(job: tuple[dict, dict]) -> str | None:
+        game, level = job
         if level["id"] not in solutions:
             return f"{level['id']}: no solution"
-        problem = check_level(worlds, level, solutions[level["id"]])
+        problem = check_level(game, level, solutions[level["id"]])
         return f"{level['id']}: {problem}" if problem else None
 
     with concurrent.futures.ThreadPoolExecutor(os.cpu_count()) as pool:
-        problems += [problem for problem in pool.map(one, levels) if problem]
+        problems += [problem for problem in pool.map(one, jobs) if problem]
     for problem in problems:
         print("error:", problem, file=sys.stderr)
     if not problems:
-        print(f"verified a solution for each of the {len(levels)} levels")
+        print(f"verified a solution for each of the {len(jobs)} levels")
     return 1 if problems else 0
+
+
+def write_or_check(game: dict, check: bool) -> bool:
+    """Whether the game's data file is now current."""
+    path, text = game["data"], render_data(game)
+    shown = path.relative_to(ROOT)
+    if not check:
+        path.write_text(text, encoding="utf-8")
+        print(f"wrote {shown}")
+    elif not path.exists() or path.read_text(encoding="utf-8") != text:
+        print(f"error: {shown} is out of date; run `python3 scripts/build_game.py`", file=sys.stderr)
+        return False
+    else:
+        print(f"verified {shown}")
+    return True
 
 
 def main() -> int:
@@ -328,24 +383,16 @@ def main() -> int:
     options = parser.parse_args()
     build_checker()
     try:
-        worlds = load()
+        games = load()
         if options.solutions:
-            return check_solutions(worlds, options.solutions)
-        check_statements(worlds)
-        text = render_data(worlds)
+            return check_solutions(games, options.solutions)
+        for game in games:
+            check_statements(game)
+        current = [write_or_check(game, options.check) for game in games]
     except Problem as problem:
         print("error:", problem, file=sys.stderr)
         return 1
-    shown = DATA.relative_to(ROOT)
-    if not options.check:
-        DATA.write_text(text, encoding="utf-8")
-        print(f"wrote {shown}")
-    elif not DATA.exists() or DATA.read_text(encoding="utf-8") != text:
-        print(f"error: {shown} is out of date; run `python3 scripts/build_game.py`", file=sys.stderr)
-        return 1
-    else:
-        print(f"verified {shown}")
-    return 0
+    return 0 if all(current) else 1
 
 
 if __name__ == "__main__":
