@@ -1,9 +1,9 @@
 # Logic and Set Worlds
 
-Logic and Set Worlds is the first of the two games on `web2/game.html`. It
+Logic and Set Worlds is the first of the three games on `web2/game.html`. It
 starts from the wire-diagram circuit games, moves their proofs into typed
 tactics, and ends where [Number Worlds](NUMBER_WORLDS.md) begins. The buttons
-at the top of the page switch between the two games. Each keeps its own
+at the top of the page switch between the games. Each keeps its own
 progress and saves its own file.
 
 | World | Levels | What it is about |

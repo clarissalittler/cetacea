@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Grade files saved from Number Worlds or Logic and Set Worlds.
+"""Grade files saved from Number Worlds, Logic and Set Worlds or Proof Worlds.
 
     python3 scripts/grade_game.py SUBMISSIONS [--worlds tutorial,addition]
                                   [--csv grades.csv] [--details]
@@ -22,7 +22,6 @@ import argparse
 import csv
 import os
 import re
-import subprocess
 import sys
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
@@ -78,13 +77,13 @@ def submissions(path: Path) -> list[tuple[str, str]]:
     return sorted((name, data.decode("utf-8-sig", "replace")) for name, data in entries)
 
 
-def verdict(game: dict, level: dict, proof: list[str]) -> str | None:
+def verdict(game: dict, level: dict, name: str, proof: list[str]) -> str | None:
     """Why a proof earns nothing, or None when it is right."""
     if proof == ["sorry"] or proof[0].startswith("sorry "):
         return "not finished"
     try:
-        return build_game.check_level(game, level, proof)
-    except (build_game.Problem, subprocess.TimeoutExpired) as problem:
+        return build_game.check_level(game, level, name, proof)
+    except build_game.Problem as problem:
         return f"could not be checked: {problem}"
 
 
@@ -123,49 +122,56 @@ def main() -> int:
                 f"no world called {', '.join(sorted(unknown))}; there are {', '.join(known)}"
             )
     else:
-        named = {level for found in proofs.values() for level in found}
+        named = {name for found in proofs.values() for name in found}
         played = [
             game for game in games
-            if named & {level["id"] for level in build_game.levels_of(game)}
+            if any(named & build_game.sides(level).keys() for level in build_game.levels_of(game))
         ]
         wanted = [world["id"] for game in played or games for world in game["worlds"]]
     graded = [world for game in games for world in game["worlds"] if world["id"] in wanted]
-    levels = {level["id"]: level for world in graded for level in world["levels"]}
-    game_of = {level["id"]: game for game in games for level in build_game.levels_of(game)}
+    total = sum(len(world["levels"]) for world in graded)
+    # By theorem name, since a true or false level has one for each side.
+    levels = {
+        name: (game, level)
+        for game in games
+        for world in game["worlds"]
+        if world in graded
+        for level in world["levels"]
+        for name in build_game.sides(level)
+    }
 
     # Many students find the same proof, so each distinct one runs once.
-    jobs = {
-        (level, tuple(proof))
+    jobs = list({
+        (name, tuple(proof))
         for found in proofs.values()
-        for level, proof in found.items()
-        if level in levels
-    }
+        for name, proof in found.items()
+        if name in levels
+    })
     build_game.build_checker()
     with ThreadPoolExecutor(max_workers=os.cpu_count() or 2) as pool:
-        results = dict(
-            zip(jobs, pool.map(lambda job: verdict(game_of[job[0]], levels[job[0]], list(job[1])), jobs))
-        )
+        verdicts = pool.map(lambda job: verdict(*levels[job[0]], job[0], list(job[1])), jobs)
+        results = dict(zip(jobs, verdicts))
 
     header = ["file", "name", *(world["id"] for world in graded), "total", "out of"]
     rows = []
     for file, text in files:
         found = proofs[file]
         right = {
-            level for level, proof in found.items()
-            if level in levels and results[level, tuple(proof)] is None
+            levels[name][1]["id"] for name, proof in found.items()
+            if name in levels and results[name, tuple(proof)] is None
         }
         claimed = re.search(r"^--\s*Name:[ \t]*(.*)$", text, re.MULTILINE)
         counts = [sum(level["id"] in right for level in world["levels"]) for world in graded]
-        rows.append([file, claimed[1].strip() if claimed else "", *counts, sum(counts), len(levels)])
-        print(f"{file}: {sum(counts)} of {len(levels)}"
+        rows.append([file, claimed[1].strip() if claimed else "", *counts, sum(counts), total])
+        print(f"{file}: {sum(counts)} of {total}"
               + (f" ({rows[-1][1]})" if rows[-1][1] else ""))
-        for level, proof in found.items():
-            if level in levels and level not in right:
-                reason = results[level, tuple(proof)]
+        for name, proof in found.items():
+            if name in levels and levels[name][1]["id"] not in right:
+                reason = results[name, tuple(proof)]
                 if options.details:
-                    print(f"  {level}: {reason}")
+                    print(f"  {name}: {reason}")
                 elif reason != "not finished":
-                    print(f"  {level}: rejected")
+                    print(f"  {name}: rejected")
     if options.csv:
         with options.csv.open("w", newline="", encoding="utf-8") as out:
             writer = csv.writer(out)

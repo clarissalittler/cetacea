@@ -1,11 +1,14 @@
-// The page for both games, Logic and Set Worlds and Number Worlds. The
-// rules of play are in game-core.js. The levels are in sets-data.js and
-// game-data.js, which scripts/build_game.py writes.
+// The page for the games: Logic and Set Worlds, Number Worlds and Proof
+// Worlds. The rules of play are in game-core.js. The levels are in
+// sets-data.js, game-data.js and proofs-data.js, which
+// scripts/build_game.py writes.
 
 import { GAME as NUMBERS } from "./game-data.js";
+import { GAME as PROOFS } from "./proofs-data.js";
 import { GAME as SETS } from "./sets-data.js";
 import {
-  checkLevel, counterexample, holeLines, indexLevels, parameters, playTactic, pretty, readProofs, writeProofs,
+  checkLevel, counterexample, holeLines, indexLevels, levelOfTheorem, paperProblem, parameters, playTactic, pretty,
+  readProofs, sentenceParts, shuffled, sideOf, writeProofs,
 } from "./game-core.js";
 
 const TIME_LIMIT = 15000;
@@ -13,10 +16,11 @@ const LAST_GAME = "cetacea-last-game";
 const INTRODUCTIONS = {
   sets: "Prove things about *every* object and *some* object, and then about sets, one typed step at a time. If you have played the circuit games, these are the same proofs in words.\n\nThe worlds build on each other from top to bottom. No level is locked, so you can skip one and come back.",
   numbers: "Start with `0`, `succ`, and two equations for `+`. Everything else you know about whole numbers has to be proved, and once you have proved it, you can use it.\n\nThe worlds build on each other from top to bottom. No level is locked, so you can skip one and come back.",
+  proofs: "The proofs of the course itself: even and odd integers, divisibility, remainders, recurrences, functions and relations. `arith` does the algebra, so that you can work on the argument.\n\nSome levels ask whether a claim is true. For those you decide, and then prove that you are right. No world is locked.",
 };
 // First worlds, whose theorems only practice a tactic.
 const UNLISTED = ["tutorial", "wires"];
-const SYMBOLS = "∀∃¬∧∨→↔∈∉⊆≠∩∪∖ᶜ∅×𝒫⋃⋂";
+const SYMBOLS = "∀∃¬∧∨→↔∈∉⊆≠≤∩∪∖ᶜ∅×𝒫⋃⋂";
 
 const TACTICS = {
   refl: ["refl", "Finish a goal whose two sides are the same expression."],
@@ -47,6 +51,21 @@ const SET_TACTICS = {
   contradiction: ["contradiction", "Finish a goal when what you are given is impossible, such as `x ∈ ∅`."],
   by_contra: ["by_contra h", "Assume that the goal is false, call that h, and prove `False`."],
   by_cases: ["by_cases h : x ∈ A", "Make two goals: in one of them the statement is true, and in the other it is false."],
+};
+
+const PROOF_TACTICS = {
+  ...SET_TACTICS,
+  arith: ["arith", "Finish an equation or inequality that follows by algebra from what you are given."],
+  apply: ["apply h", "Use h, an implication or a theorem whose conclusion is the goal. What remains is to prove its assumptions."],
+  exists: ["exists 2 * k", "Prove `∃ x` by naming the x. This also works on `Even`, `Odd` and `Divides`."],
+  obtain: ["obtain k hk := h", "From h, which says `∃ k`, get a k and the fact hk about it. This also works on `Even`, `Odd` and `Divides`."],
+  split: ["split", "Prove `P ∧ Q` or `P ↔ Q` in two halves."],
+  cases: ["cases h", "Split `P ∨ Q` into its two cases. On a natural number, the cases are 0 and succ(k)."],
+  have: ["have h : P", "Prove a fact P first, and then use it under the name h. `have h := h1 x` names a fact that you already have."],
+  rewrite: ["rewrite h", "Replace the left side of the equation h by its right side. `rewrite <- h` goes the other way, `rewrite all h` does it everywhere, and `rewrite h at h2` changes h2."],
+  refl: ["refl", "Finish an equation whose two sides are the same once definitions are worked out."],
+  strong_induction: ["strong_induction n with ih", "Prove the goal for n, with ih saying that it holds for every smaller number."],
+  show: ["show P", "Write the goal as P, when P is the same thing with definitions unfolded."],
 };
 
 const $ = (id) => document.getElementById(id);
@@ -113,7 +132,7 @@ function loadStore(key) {
   return { name: "", levels: {} };
 }
 
-const games = [SETS, NUMBERS].map((data) => {
+const games = [SETS, NUMBERS, PROOFS].map((data) => {
   const key = `cetacea-${data.file.replace(".ctea", "")}`;
   return {
     data,
@@ -128,7 +147,12 @@ const games = [SETS, NUMBERS].map((data) => {
 let game = games[0];
 const gameOf = (id) => games.find(({ levels }) => levels.has(id));
 
-/** What is remembered of a level: {draft, proof, hints}. */
+/**
+ * What is remembered of a level: {draft, proof, hints, paper}. When the
+ * level asks whether a claim is true, `side` is what the player says,
+ * "true" or "false", `provedSide` is the side of the finished `proof`,
+ * and `draftFalse` is the draft of a proof that the claim is false.
+ */
 function record(id) {
   return gameOf(id).store.levels[id] || {};
 }
@@ -148,9 +172,11 @@ function persist({ key, store }) {
   showScore();
 }
 
+const draftKey = (side) => (side === "false" ? "draftFalse" : "draft");
 const isSolved = (id) => Boolean(record(id).proof);
-const solvedProofs = () =>
-  new Map([...game.levels.keys()].filter(isSolved).map((id) => [id, record(id).proof]));
+/** The finished proofs by theorem name, which says the side of a claim. */
+const solvedProofs = () => new Map([...game.levels.values()].filter(({ id }) => isSolved(id))
+  .map((level) => [sideOf(level, record(level.id).provedSide !== "false").id, record(level.id).proof]));
 
 function showScore() {
   $("score").textContent = `${solvedProofs().size} of ${game.levels.size} levels`;
@@ -208,8 +234,8 @@ function depth(world) {
 
 function levelDots(world, current) {
   return el("ol", { class: "dots", "aria-label": `Levels of ${world.title}` }, world.levels.map((level, i) => {
-    const { proof, draft } = record(level.id);
-    const status = proof ? "solved" : draft ? "started" : "";
+    const { proof, draft, draftFalse } = record(level.id);
+    const status = proof ? "solved" : draft || draftFalse ? "started" : "";
     return el("li", {}, el("a", {
       href: `#${level.id}`,
       class: status,
@@ -275,8 +301,14 @@ function showMap() {
 let play = null;
 
 async function showLevel(level) {
-  const body = record(level.id).draft || record(level.id).proof || "sorry";
-  play = { level, body, state: null, active: 0, undo: [], typed: [], recall: 0, asText: false, busy: false };
+  const saved = record(level.id);
+  // `target` is the side of the level that is being proved. A claim has
+  // none until the player says whether it is true.
+  const side = level.disproof ? saved.side : "true";
+  const target = side && sideOf(level, side === "true");
+  const proof = (saved.provedSide || "true") === side && saved.proof;
+  const body = saved[draftKey(side)] || proof || "sorry";
+  play = { level, side, target, body, state: null, active: 0, undo: [], typed: [], recall: 0, asText: false, busy: false };
   const mine = play;
   document.title = `${level.title} · ${game.data.title}`;
   const ordered = [...game.levels.values()];
@@ -303,12 +335,37 @@ async function showLevel(level) {
         before && el("a", { href: `#${before.id}` }, "Previous"),
         after && el("a", { href: `#${after.id}` }, "Next"))),
     el("section", { class: "bench", "aria-label": "Your proof" },
-      el("div", { class: "statement" }, el("h2", {}, "Theorem"), el("code", {}, math(level.statement))),
+      statement(mine),
       mine.sheet, mine.command, mine.symbols, mine.feedback, mine.script),
     shelf(level)));
   showHints();
   await refresh(mine);
   if (play === mine && matchMedia("(pointer: fine)").matches) mine.input.focus({ preventScroll: true });
+}
+
+function statement({ level, target }) {
+  if (!level.disproof) {
+    return el("div", { class: "statement" }, el("h2", {}, "Theorem"), el("code", {}, math(level.statement)));
+  }
+  const formula = (text) => el("code", {}, math(text.slice(text.indexOf(":") + 1).trim()));
+  const choice = (side, says, task, text) => el("button", {
+    type: "button", class: "side", "aria-pressed": String(Boolean(target) && target.statement === text), onclick: () => takeSide(side),
+  }, el("strong", {}, says), el("span", { class: "meta" }, task), formula(text));
+  return el("div", { class: "statement" },
+    el("h2", {}, "True or false?"),
+    el("code", {}, math(level.statement.slice(level.id.length).trim().replace(/^:\s*/, ""))),
+    el("div", { class: "sides", role: "group", "aria-label": "Your answer" },
+      choice("true", "True", "Prove", level.statement),
+      choice("false", "False", "Prove instead", level.disproof)));
+}
+
+/** Work on one side of a claim. Each side keeps its own draft. */
+async function takeSide(side) {
+  if (play.busy || play.side === side) return;
+  remember(play.level.id, { side });
+  await showLevel(play.level);
+  if (!play.target) return;
+  page.querySelector(`.side[aria-pressed="true"]`)?.scrollIntoView({ block: "nearest" });
 }
 
 /** Buttons for the symbols of this level that a keyboard doesn't have. */
@@ -338,8 +395,13 @@ function showHints() {
 
 /** Check the whole proof again and redraw. */
 async function refresh(mine) {
+  if (!mine.target) {
+    mine.command.hidden = mine.symbols.hidden = true;
+    mine.sheet.replaceChildren(el("p", { class: "meta" }, "Decide whether the claim is true. You can change your mind at any time, and nothing here tells you if you are on the wrong track: a proof that will not come may be a sign."));
+    return;
+  }
   try {
-    mine.state = await checkLevel(check, game.data, game.levels, mine.level, mine.body);
+    mine.state = await checkLevel(check, game.data, game.levels, mine.target, mine.body);
   } catch (error) {
     if (play === mine) complain({ message: error.message, notes: [] });
     return;
@@ -353,8 +415,9 @@ async function refresh(mine) {
 function accept(body, state) {
   play.body = body;
   play.state = state;
-  const { id } = play.level;
-  remember(id, state.passed ? { proof: body, draft: null } : { draft: body === "sorry" ? null : body });
+  const { level: { id, disproof }, side } = play;
+  if (!state.passed) remember(id, { [draftKey(side)]: body === "sorry" ? null : body });
+  else remember(id, { proof: body, [draftKey(side)]: null, ...(disproof ? { provedSide: side } : {}) });
 }
 
 function complain(problem, kind = "error") {
@@ -380,15 +443,16 @@ function draw() {
 /** Say so when an earlier step has made the open goal impossible. */
 async function warnIfFalse(mine, body) {
   const hole = mine.state.holes[mine.active];
-  if (!hole) return;
-  const values = await counterexample(check, game.data, game.levels, mine.level, body, hole).catch(() => null);
+  // That a claim is false is not for the page to say.
+  if (!hole || (mine.level.disproof && (mine.side === "true" || body === "sorry"))) return;
+  const values = await counterexample(check, game.data, game.levels, mine.target, body, hole).catch(() => null);
   if (values && play === mine && mine.body === body && mine.state.holes[mine.active] === hole) {
     complain({ message: `This goal is false when ${values}, so it can't be proved from here. Undo and try a different step.`, notes: [] }, "warning");
   }
 }
 
 /** `Nat`, `Set Obj`, `Obj → Prop`: a type, not something assumed. */
-const IS_TYPE = /^(?:(?:Nat|Obj|Set|Prop)\b|[\s()→]|->)+$/;
+const IS_TYPE = /^(?:(?:Nat|Int|Obj|Set|Prop|Type|A|B|C)\b|[\s()→]|->)+$/;
 
 function goalView(level, goal) {
   const text = [goal.target, ...goal.hyps.map(([, formula]) => formula)].join(" ");
@@ -428,7 +492,7 @@ function drawSheet() {
   sheet.replaceChildren(...[
     holes.length > 1 && el("div", { class: "goal-tabs row", role: "group", "aria-label": "Open goals" }, holes.map((hole, i) =>
       el("button", { type: "button", "aria-pressed": String(i === active), onclick: () => selectHole(i) }, `Goal ${i + 1} of ${holes.length}`))),
-    goal && goalView(level, goal),
+    goal && goalView(play.target, goal),
   ].filter(Boolean));
 }
 
@@ -436,13 +500,14 @@ function solvedCard() {
   const { level, state } = play;
   const next = [...game.levels.values()][level.position + 1];
   const nextGame = games[games.indexOf(game) + 1];
-  const words = state.steps.map((step) => step.explanation);
   return el("div", { class: "solved-card", tabindex: "-1" },
     el("h2", {}, "Level complete"),
     level.done && prose(level.done),
     el("details", { class: "words" },
       el("summary", {}, "Your proof in words"),
-      el("ol", {}, words.map((sentence) => el("li", {}, inline(sentence))))),
+      state.paper.map(({ depth, text }) => el("p", { style: `margin-left: ${1.3 * depth}rem` }, inline(text))),
+      el("p", { class: "meta" }, "This is your proof, sentence by sentence. On paper you could leave out what a reader sees at once.")),
+    level.paper && paperExercise(level),
     el("div", { class: "row" },
       next
         ? el("button", { class: "primary", onclick: () => { location.hash = next.id; } },
@@ -451,6 +516,65 @@ function solvedCard() {
           ? el("button", { class: "primary", onclick: () => { location.hash = nextGame.data.id; } }, `On to ${nextGame.data.title}`)
           : el("strong", {}, "That was the last level."),
       el("button", { class: "quiet", onclick: () => { location.hash = game.data.id; } }, "Map")));
+}
+
+/** Sentences of a written proof to pick, order and complete. */
+function paperExercise(level) {
+  const { paper } = level;
+  const order = shuffled(paper.length, level.id);
+  let placed = record(level.id).paper ? paper.map((sentence, index) => ({
+    index, picks: sentenceParts(sentence).filter((part) => part.choices).map(({ choices }) => choices[0]),
+  })) : [];
+  const box = el("details", { class: "words paper", open: true });
+  const said = el("p", { class: "feedback", role: "status" });
+  const words = ({ index, picks }, live) => {
+    let blank = 0;
+    return sentenceParts(paper[index]).flatMap((part) => {
+      if (!part.choices) return inline(part);
+      const i = blank++;
+      if (!live) return el("span", { class: "blank" }, "…");
+      return el("select", {
+        "aria-label": "Choose what belongs here",
+        onchange: (event) => { picks[i] = event.target.value; say(""); },
+      }, el("option", { value: "" }, "choose"), shuffled(part.choices.length, level.id + i).map((n) =>
+        el("option", { value: part.choices[n], selected: picks[i] === part.choices[n] }, pretty(part.choices[n].replaceAll("`", "")))));
+    });
+  };
+  const say = (text, kind = "error") => {
+    said.className = text ? `feedback ${kind}` : "feedback";
+    said.replaceChildren(...inline(text));
+  };
+  const redraw = (focus) => {
+    const left = order.filter((index) => !placed.some((item) => item.index === index));
+    box.replaceChildren(
+      el("summary", {}, "Write it on paper"),
+      el("p", { class: "meta" }, "Put a written proof together: add the sentences in order, and fill in the blanks."),
+      el("ol", { class: "written" }, placed.map((item, at) => el("li", {}, el("span", {}, words(item, true)),
+        el("button", {
+          type: "button", class: "quiet", "aria-label": `Take out sentence ${at + 1}`,
+          onclick: () => { placed.splice(at, 1); say(""); redraw(); },
+        }, "Remove")))),
+      left.length ? el("ul", { class: "sentences" }, left.map((index) => el("li", {}, el("button", {
+        type: "button",
+        onclick: () => { placed.push({ index, picks: [] }); say(""); redraw(true); },
+      }, words({ index, picks: [] }, false))))) : "",
+      said,
+      el("div", { class: "row" },
+        el("button", { type: "button", disabled: !placed.length, onclick: grade }, "Check"),
+        el("button", { type: "button", class: "quiet", disabled: !placed.length, onclick: () => { placed = []; say(""); redraw(); } }, "Clear")));
+    if (focus) (box.querySelector(".written li:last-child select") || box.querySelector(".sentences button, .row button"))?.focus();
+  };
+  const grade = () => {
+    const problem = paperProblem(paper, placed);
+    if (!problem) {
+      remember(level.id, { paper: true });
+      say("That is a complete proof. This is what to hand in when an assignment says “prove”.", "good");
+    } else if (problem.missing) say(`These ${problem.at} sentences are right so far. The proof is not finished yet.`, "warning");
+    else if (problem.blank >= 0) say(`Sentence ${problem.at + 1} belongs there, but what you chose for a blank in it is not right.`);
+    else say(problem.at ? `The proof goes wrong at sentence ${problem.at + 1}: something else has to be said there.` : "A proof starts with what is given.");
+  };
+  redraw();
+  return box;
 }
 
 function drawScript() {
@@ -491,7 +615,7 @@ async function submit(event) {
   if (mine.busy || !hole) return;
   mine.busy = true;
   try {
-    const result = await playTactic(check, game.data, game.levels, mine.level, mine.body, hole, typed);
+    const result = await playTactic(check, game.data, game.levels, mine.target, mine.body, hole, typed);
     if (play !== mine) return;
     if (result.error) {
       complain(result.error);
@@ -528,7 +652,7 @@ function recall(event) {
 async function undo() {
   if (!play.undo.length) return;
   play.body = play.undo.pop();
-  remember(play.level.id, { draft: play.body === "sorry" ? null : play.body });
+  remember(play.level.id, { [draftKey(play.side)]: play.body === "sorry" ? null : play.body });
   play.asText = false;
   await refresh(play);
   if (!play.asText) play.input.focus();
@@ -539,7 +663,7 @@ async function startOver() {
   play.body = "sorry";
   play.active = 0;
   play.asText = false;
-  remember(play.level.id, { draft: null });
+  remember(play.level.id, { [draftKey(play.side)]: null });
   await refresh(play);
   play.input.focus();
 }
@@ -563,7 +687,7 @@ function editText(event) {
   editTimer = setTimeout(async () => {
     if (play !== mine) return;
     const body = mine.body;
-    const state = await checkLevel(check, game.data, game.levels, mine.level, body).catch((error) => ({
+    const state = await checkLevel(check, game.data, game.levels, mine.target, body).catch((error) => ({
       errors: [{ message: error.message, notes: [], line: 0 }], steps: [], holes: [], initial: [], passed: false,
     }));
     if (play !== mine || mine.body !== body) return;
@@ -591,7 +715,7 @@ function indentKeys(event) {
 
 function insertText(name) {
   const box = play.asText ? play.script.querySelector("textarea") : play.input;
-  if (!box || play.state.passed) return;
+  if (!box || !play.state || play.state.passed) return;
   const before = box.value.slice(0, box.selectionStart);
   const space = before && !/[\s([{]$/.test(before) && name !== "ᶜ" ? " " : "";
   box.setRangeText(space + name, box.selectionStart, box.selectionEnd, "end");
@@ -605,7 +729,8 @@ function shelf(level) {
   const { tactics, theorems } = level.available;
   const badge = (list, name) => list.includes(name) && el("span", { class: "new" }, "new");
   const tacticItem = (name) => {
-    const [form, meaning] = (game.data === SETS && SET_TACTICS[name]) || TACTICS[name] || [name, ""];
+    const special = { sets: SET_TACTICS, proofs: PROOF_TACTICS }[game.data.id] || {};
+    const [form, meaning] = special[name] || TACTICS[name] || [name, ""];
     return el("li", {}, el("button", { type: "button", class: "item", onclick: () => insertText(name) },
       el("strong", {}, form), badge(level.tactics, name), el("span", { class: "what" }, inline(meaning))));
   };
@@ -614,7 +739,8 @@ function shelf(level) {
       el("button", { type: "button", class: "item theorem", onclick: () => insertText(name) },
         el("strong", {}, name), isNew, el("span", { class: "what" }, math(statement))));
 
-  const groups = [["From the definitions", theorems.map((name) =>
+  const given = game.data === NUMBERS ? "From the definitions" : "From the library";
+  const groups = [[given, theorems.map((name) =>
     theoremItem(name, game.data.library[name], badge(level.theorems, name)))]];
   for (const world of game.data.worlds) {
     const usable = world.levels.filter((other) => level.available.levels.includes(other.id));
@@ -627,7 +753,7 @@ function shelf(level) {
     }
   }
   const lists = groups.filter(([, items]) => items.length).map(([title, items]) =>
-    el("details", { open: title === level.world.title || title === "From the definitions" },
+    el("details", { open: title === level.world.title || title === given },
       el("summary", {}, title), el("ul", {}, items)));
   const count = groups.reduce((total, [, items]) => total + items.length, 0);
   const search = el("input", {
@@ -681,17 +807,20 @@ $("openFile").addEventListener("change", async () => {
   $("openFile").value = "";
   if (!file) return;
   announce("Checking the proofs in that file…");
-  const proofs = [...readProofs(await file.text())].filter(([id]) => gameOf(id));
+  const proofs = [...readProofs(await file.text())].flatMap(([name, body]) => {
+    const found = games.map((entry) => ({ entry, ...levelOfTheorem(entry.levels, name) })).find(({ level }) => level);
+    return found ? [{ ...found, name, body }] : [];
+  });
   let added = 0;
   const rejected = [];
   try {
-    for (const [id, body] of proofs) {
+    for (const { entry: { data, levels }, level, holds, name, body } of proofs) {
       if (/^sorry\b/.test(body)) continue;
-      const { data, levels } = gameOf(id);
-      const state = await checkLevel(check, data, levels, levels.get(id), body);
-      if (!state.passed) rejected.push(id);
-      else if (!isSolved(id)) {
-        remember(id, { proof: body });
+      const state = await checkLevel(check, data, levels, sideOf(level, holds), body);
+      if (!state.passed) rejected.push(name);
+      else if (!isSolved(level.id)) {
+        const side = String(holds);
+        remember(level.id, { proof: body, ...(level.disproof ? { side, provedSide: side } : {}) });
         added++;
       }
     }
@@ -706,7 +835,7 @@ $("openFile").addEventListener("change", async () => {
 
 // -------------------------------------------------------------- routing
 
-/** `#numbers` and `#sets` are the maps, and `#zero_add` is a level. */
+/** `#numbers`, `#sets` and `#proofs` are the maps, and `#zero_add` is a level. */
 function route() {
   play = null;
   announce("");

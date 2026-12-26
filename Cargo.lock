@@ -33,6 +33,7 @@ dependencies = [
  "hol_kernel",
  "hol_session",
  "hol_syntax",
+ "serde",
  "serde_json",
 ]
 

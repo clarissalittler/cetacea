@@ -21,10 +21,13 @@ compatibility, and argument type compatibility.
 - `crates/cetacea_wasm`: WebAssembly exports for checking, goal stepping, and
   proof explanations.
 - `web`: static browser UI.
-- `web2/game.html`: two proof games. Logic and Set Worlds goes from
+- `web2/game.html`: three proof games. Logic and Set Worlds goes from
   propositions through quantifiers to families of sets (levels in `game/sets`,
   guide in `docs/SET_WORLDS.md`). Number Worlds builds arithmetic from its
-  definitions (levels in `game/worlds`, guide in `docs/NUMBER_WORLDS.md`).
+  definitions (levels in `game/worlds`, guide in `docs/NUMBER_WORLDS.md`). Proof
+  Worlds has the proofs of CS 250 and 251, from parity to relations, with
+  claims that may be false (levels in `game/proofs`, guide in
+  `docs/PROOF_WORLDS.md`).
 - `docs/USAGE.md`: language and proving guide.
 - `docs/DESIGN_AND_CODE.md`: implementation and design guide.
 - `docs/DISCRETE_MATH_GAP_AUDIT.md`: curriculum coverage audit and staged

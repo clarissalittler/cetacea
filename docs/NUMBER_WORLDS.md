@@ -3,7 +3,7 @@
 Number Worlds (`web2/game.html`) is a proof game in the style of the
 [Natural Number Game](https://github.com/leanprover-community/NNG4) (NNG).
 It runs in the browser with Cetacea as its checker. It needs no account
-and no server. The same page has [Logic and Set Worlds](SET_WORLDS.md), which
+and no server. The same page has [Proof Worlds](PROOF_WORLDS.md) and [Logic and Set Worlds](SET_WORLDS.md), which
 comes before it.
 
 | World | Levels | What it is about | Nearest NNG world |
@@ -29,7 +29,7 @@ license.
   the second argument, and `succ` is written `succ(n)`.
 - `induction n` and `cases h` write out their cases, so a finished proof
   reads like the proofs in the notes. A finished level can also show the
-  proof as a list of sentences.
+  proof as paragraphs of a written proof.
 - When a step makes a goal false, the game says so and gives numbers that
   show it. The search is limited, so silence is not a promise.
 - Finished proofs download as a file that can be graded again (below).
@@ -97,6 +97,9 @@ One hint. Repeat the heading for more.
 ### done
 Shown when the level is finished.
 ```
+
+Two more things a level can have, a `disproof:` and a `### paper` section, are
+described in [PROOF_WORLDS.md](PROOF_WORLDS.md).
 
 A level may use everything unlocked before it and in the worlds its world
 builds on. The level id is the theorem's name. Saved progress and submitted

@@ -140,6 +140,14 @@ available, suggested tactics never include anything the section
 forbids, and the theorem library marks entries that are out of bounds.
 Share links carry the section.
 
+## Checking many files
+
+`cetacea2 --batch` reads requests from standard input, one JSON object
+per line, and prints one report per line. A request has a `source` and may
+have a `tier`, a `policy`, an `assignment` and `symbols`. It keeps the
+library between requests, which makes it much faster than a run for each
+file, and a request can import only library files. The graders use it.
+
 ## What the kernel did: recorded derivations
 
 The kernel is LCF style: only its primitive rules can build a theorem,
@@ -212,6 +220,22 @@ all required theorems are accepted, the imports are allowed, and the
 whole file passes checking under the policy. The CLI exits successfully
 under the same conditions.
 
+The manifest also holds the skeleton's own definitions, since changing
+one changes what the theorems say. Students may add definitions and
+theorems of their own.
+
+To grade a whole class, give the skeleton (or a manifest) and the folder
+or .zip that the course site gives you:
+
+```sh
+python3 scripts/grade_assignment.py hw3_skeleton.ctea submissions.zip --csv grades.csv
+```
+
+`--course FILE --section ID` grades under a section's rules, and
+`--details` says what became of each theorem. A file that adds an axiom,
+changes a definition or imports something else gets no credit, and the
+table says why.
+
 To hand the assignment out through the browser, open the skeleton in
 the web UI, and share it: the link carries the source, and if you add
 the manifest as `#assignment=...` (see `scripts/`), the UI shows an
@@ -228,7 +252,8 @@ On a `sorry` or `admit` line the goal pane shows what that placeholder
 stands for. Choosing a suggestion replaces the placeholder, leaving a
 fresh `sorry` for each new subgoal. Elsewhere suggestions insert after
 the selected line. Expand the count to see other goals. **Explain**
-describes the current step and can show the full proof.
+describes the current step, and can show the full proof or retell a
+finished one as paragraphs of a written proof.
 
 **Reference** opens the tactic guide and searchable theorem library.
 **Share** copies a link to the file. **Save** downloads it. The logic
@@ -250,12 +275,14 @@ quoted error against the checker.
 
 ### The games
 
-`web2/game.html` has two games in the style of the Natural Number Game. The
+`web2/game.html` has three games in the style of the Natural Number Game. The
 player types one tactic at a time. Logic and Set Worlds has 97 levels on
 quantifiers, sets and families of sets; see [SET_WORLDS.md](SET_WORLDS.md).
 Number Worlds has 83 levels that build arithmetic from `0`, `succ` and the equations for `+`
 and `*`; see [NUMBER_WORLDS.md](NUMBER_WORLDS.md) for how to assign, grade
-and extend either one.
+and extend them. Proof Worlds has 75 levels on the proofs of the courses:
+parity, divisibility, recurrences, functions and relations, with claims that
+may be true or false; see [PROOF_WORLDS.md](PROOF_WORLDS.md).
 
 ## Sets in symbols
 

@@ -597,9 +597,10 @@ function disclosure(label) {
 function renderExplanation(theorem, current) {
   const all = disclosure("Full proof");
   const kernel = disclosure("Kernel details");
-  const [previousProof, previousKernel] = explanationEl.querySelectorAll("details");
-  all.open = previousProof?.open ?? !current;
-  kernel.open = previousKernel?.open ?? false;
+  const previous = explanationEl.querySelectorAll("details");
+  const wasOpen = (label) => [...previous].find((d) => d.querySelector("summary").textContent === label)?.open;
+  all.open = wasOpen("Full proof") ?? !current;
+  kernel.open = wasOpen("Kernel details") ?? false;
   explanationEl.replaceChildren();
   if (current) {
     const reason = document.createElement("p");
@@ -628,6 +629,23 @@ function renderExplanation(theorem, current) {
     }
   }
   explanationEl.append(all);
+  if (theorem.paper.length) {
+    const paper = disclosure("As a written proof");
+    paper.open = wasOpen("As a written proof") ?? false;
+    for (const { depth, text } of theorem.paper) {
+      const paragraph = document.createElement("p");
+      paragraph.className = "written";
+      paragraph.style.marginLeft = `${1.2 * depth}rem`;
+      for (const part of text.split(/(`[^`]+`|\*\*[^*]+\*\*)/).filter(Boolean)) {
+        const tag = part.startsWith("`") ? "code" : part.startsWith("**") ? "strong" : "span";
+        const piece = document.createElement(tag);
+        piece.textContent = tag === "span" ? part : part.replace(/^(`|\*\*)|(`|\*\*)$/g, "");
+        paragraph.append(piece);
+      }
+      paper.append(paragraph);
+    }
+    explanationEl.append(paper);
+  }
   if (kernel.childElementCount > 1) explanationEl.append(kernel);
 }
 
