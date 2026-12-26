@@ -44,3 +44,6 @@ examples/combinatorics.ctea
 examples/reals.ctea
 examples/languages.ctea
 examples/integers.ctea
+examples/programs.ctea
+examples/recurrences.ctea
+examples/relations.ctea

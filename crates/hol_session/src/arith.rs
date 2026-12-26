@@ -5,14 +5,15 @@
 //! for some assignment has no proof, and the assignment is reported.
 //!
 //! Numerals are unary, so normalizing `37 * x` at a few hundred points
-//! takes seconds. A formula built only from the standard operations is
-//! therefore computed with machine integers instead.
-
-use std::collections::BTreeSet;
+//! takes seconds. What `numeric` understands is computed there instead,
+//! with integers and real numbers too; this is for functions that a file
+//! defines for itself.
 
 use hol_elab::Env;
 use hol_kernel::{Name, Term, Type};
 use hol_tactics::{normal_form, Rules, Subst};
+
+use crate::numeric::{self, Search};
 
 const MAX_VARS: usize = 3;
 const MAX_VALUE: u64 = 6;
@@ -98,7 +99,7 @@ fn has_binders(t: &Term) -> bool {
 
 /// Free variables in order of first occurrence, so reports read the way
 /// the statement does.
-fn free_vars_in_order(t: &Term) -> Vec<(Name, Type)> {
+pub(crate) fn free_vars_in_order(t: &Term) -> Vec<(Name, Type)> {
     fn walk(t: &Term, out: &mut Vec<(Name, Type)>) {
         match t.view() {
             hol_kernel::TermView::Free(name, ty) if !out.iter().any(|(n, _)| n == name) => {
@@ -117,132 +118,15 @@ fn free_vars_in_order(t: &Term) -> Vec<(Name, Type)> {
     out
 }
 
-/// The value of a closed instance under the standard reading.
-#[derive(Clone, Copy, PartialEq)]
-enum Value {
-    Number(u64),
-    Truth(bool),
-}
-
-/// Why a formula was not computed.
-#[derive(Clone, Copy, PartialEq)]
-enum Unknown {
-    /// It mentions something other than the standard operations.
-    Symbol,
-    /// A number is too large. The rewriting rules would not do better.
-    TooLarge,
-}
-
-/// Computes formulas over `Nat` directly.
-struct Standard {
-    /// Whether `pow`, which a file defines for itself, is exponentiation.
-    pow: bool,
-}
-
-impl Standard {
-    fn new(env: &Env) -> Standard {
-        // Recursion equations determine the function, so `pow` is the
-        // usual one when exponentiation satisfies all of them.
-        let assumed = Standard { pow: true };
-        let mut equations = env
-            .all_equations()
-            .filter(|(name, _)| name.as_str() == "pow")
-            .peekable();
-        let pow = equations.peek().is_some()
-            && equations.all(|(_, thm)| assumed.holds_on_small_values(thm.concl()));
-        Standard { pow }
-    }
-
-    fn holds_on_small_values(&self, equation: &Term) -> bool {
-        let mut statement = equation.clone();
-        while let Some((_, body)) = statement
-            .dest_forall()
-            .and_then(|lam| lam.open_fresh(&BTreeSet::new()))
-        {
-            statement = body;
-        }
-        let vars = free_vars_in_order(&statement);
-        vars.len() <= 2
-            && vars.iter().all(|(_, ty)| ty == &nat())
-            && (0..16).all(|i| {
-                let values: Vec<(&Name, u64)> =
-                    vars.iter().map(|(n, _)| n).zip([i % 4, i / 4]).collect();
-                self.value(&statement, &values) == Ok(Value::Truth(true))
-            })
-    }
-
-    fn number(&self, t: &Term, vars: &[(&Name, u64)]) -> Result<u64, Unknown> {
-        match self.value(t, vars)? {
-            Value::Number(n) => Ok(n),
-            Value::Truth(_) => Err(Unknown::Symbol),
-        }
-    }
-
-    fn truth(&self, t: &Term, vars: &[(&Name, u64)]) -> Result<bool, Unknown> {
-        match self.value(t, vars)? {
-            Value::Truth(b) => Ok(b),
-            Value::Number(_) => Err(Unknown::Symbol),
-        }
-    }
-
-    fn value(&self, t: &Term, vars: &[(&Name, u64)]) -> Result<Value, Unknown> {
-        use Value::{Number, Truth};
-        if t.is_true() || t.is_false() {
-            return Ok(Truth(t.is_true()));
-        }
-        if let Some(a) = t.dest_not() {
-            return Ok(Truth(!self.truth(a, vars)?));
-        }
-        if let Some((a, b)) = t.dest_eq() {
-            return Ok(Truth(self.value(a, vars)? == self.value(b, vars)?));
-        }
-        let connectives = [
-            (t.dest_and(), (|a, b| a && b) as fn(bool, bool) -> bool),
-            (t.dest_or(), |a, b| a || b),
-            (t.dest_imp(), |a, b| !a || b),
-        ];
-        for (parts, connective) in connectives {
-            if let Some((a, b)) = parts {
-                return Ok(Truth(connective(
-                    self.truth(a, vars)?,
-                    self.truth(b, vars)?,
-                )));
-            }
-        }
-        if let Some((name, _)) = t.as_free() {
-            let (_, value) = vars
-                .iter()
-                .find(|(n, _)| *n == name)
-                .ok_or(Unknown::Symbol)?;
-            return Ok(Number(*value));
-        }
-        let small = |n: Option<u64>| n.map(Number).ok_or(Unknown::TooLarge);
-        let (head, args) = t.strip_app();
-        let (name, _) = head.as_const().ok_or(Unknown::Symbol)?;
-        let args = args
-            .iter()
-            .map(|arg| self.number(arg, vars))
-            .collect::<Result<Vec<u64>, _>>()?;
-        Ok(match (name.as_str(), args.as_slice()) {
-            ("zero", []) => Number(0),
-            ("succ", [a]) => small(a.checked_add(1))?,
-            ("pred", [a]) => Number(a.saturating_sub(1)),
-            ("add", [a, b]) => small(a.checked_add(*b))?,
-            ("sub", [a, b]) => Number(a.saturating_sub(*b)),
-            ("mul", [a, b]) => small(a.checked_mul(*b))?,
-            ("pow", [a, n]) if self.pow => {
-                small(u32::try_from(*n).ok().and_then(|n| a.checked_pow(n)))?
-            }
-            ("le", [a, b]) => Truth(a <= b),
-            ("lt", [a, b]) => Truth(a < b),
-            _ => return Err(Unknown::Symbol),
-        })
-    }
-}
-
 /// A falsifying assignment of small numbers, described as `n = 2, m = 0`.
 pub fn arithmetic_countermodel(env: &Env, statement: &Term) -> Option<String> {
-    if env.sort("Nat").is_none() || has_binders(statement) {
+    env.sort("Nat")?;
+    match numeric::search(env, statement) {
+        Search::Refuted(values) => return Some(values),
+        Search::Nothing => return None,
+        Search::NotUnderstood => {}
+    }
+    if has_binders(statement) {
         return None;
     }
     let vars = free_vars_in_order(statement);
@@ -263,8 +147,6 @@ pub fn arithmetic_countermodel(env: &Env, statement: &Term) -> Option<String> {
         }
         domains.push(values);
     }
-    let standard = Standard::new(env);
-    let all_numbers = vars.iter().all(|(_, ty)| ty == &nat());
     let mut subst = Subst::new();
     let mut rules = Rules::evaluating(env, &mut subst);
     rules.with_decision_rules(&mut subst);
@@ -274,40 +156,24 @@ pub fn arithmetic_countermodel(env: &Env, statement: &Term) -> Option<String> {
     }
     for index in 0..total {
         let mut choice = Vec::new();
-        let mut numbers = Vec::new();
         let mut rest = index;
-        for ((name, _), domain) in vars.iter().zip(&domains) {
-            numbers.push((name, (rest % domain.len()) as u64));
+        for domain in &domains {
             choice.push(&domain[rest % domain.len()]);
             rest /= domain.len();
         }
-        let computed = if all_numbers {
-            standard.truth(statement, &numbers)
-        } else {
-            Err(Unknown::Symbol)
-        };
-        let verdict = match computed {
-            Ok(truth) => truth,
-            Err(Unknown::TooLarge) => continue,
-            Err(Unknown::Symbol) => {
-                let bindings: Vec<(Term, Term)> = vars
-                    .iter()
-                    .zip(&choice)
-                    .map(|((name, ty), value)| {
-                        (Term::free(name.clone(), ty.clone()), (*value).clone())
-                    })
-                    .collect();
-                let instance = statement.subst_free(&bindings).ok()?;
-                let result = normal_form(&subst, &rules, &instance);
-                // The rules may not decide this instance; then say
-                // nothing rather than something wrong.
-                if !result.is_true() && !result.is_false() {
-                    return None;
-                }
-                result.is_true()
-            }
-        };
-        if !verdict {
+        let bindings: Vec<(Term, Term)> = vars
+            .iter()
+            .zip(&choice)
+            .map(|((name, ty), value)| (Term::free(name.clone(), ty.clone()), (*value).clone()))
+            .collect();
+        let instance = statement.subst_free(&bindings).ok()?;
+        let result = normal_form(&subst, &rules, &instance);
+        // The rules may not decide this instance; then say nothing
+        // rather than something wrong.
+        if !result.is_true() && !result.is_false() {
+            return None;
+        }
+        if result.is_false() {
             let description = vars
                 .iter()
                 .zip(&choice)

@@ -395,6 +395,9 @@ impl<'a> Runner<'a> {
                 self.induction(state, goal, var, generalizing, arms, true, span)
             }
             TacticKind::Calc { start, steps } => self.calc(state, goal, start, steps, span),
+            TacticKind::StrongInduction { var, ih } => {
+                self.strong_induction(state, goal, var, ih, span)
+            }
             TacticKind::Funext(name) => self.funext(state, goal, name, span),
             TacticKind::Exfalso => {
                 let target = goal.target.clone();
@@ -2327,6 +2330,110 @@ impl<'a> Runner<'a> {
             let what = format!("case `{}`", arm.ctor.name);
             self.run_block_closing(state, &arm.body, &what, arm.span)?;
         }
+        Ok(())
+    }
+
+    /// `strong_induction n`: prove `P(n)` with `P(m)` known for every
+    /// `m < n`. Hypotheses about `n` become part of `P`.
+    fn strong_induction(
+        &mut self,
+        state: &mut ProofState,
+        goal: &Goal,
+        name: &Ident,
+        ih: &Ident,
+        span: Span,
+    ) -> Result<()> {
+        if self.env.tier < Tier::FolNat {
+            return Err(Diagnostic::new(
+                span,
+                "induction needs natural numbers; add `logic fol_nat` or `logic hol`".to_string(),
+            ));
+        }
+        let var = goal
+            .vars
+            .iter()
+            .find(|v| v.as_free().is_some_and(|(n, _)| n.as_str() == name.name))
+            .cloned()
+            .or_else(|| self.base_scope.lookup(&name.name).cloned());
+        let Some(var) = var else {
+            return Err(Diagnostic::new(
+                name.span,
+                format!("`{}` is not a variable in scope", name.name),
+            ));
+        };
+        let nat = hol_kernel::Type::con("Nat", vec![]);
+        if var.ty() != &nat || var.as_free().is_none() {
+            return Err(Diagnostic::new(
+                name.span,
+                format!(
+                    "`strong_induction` is for natural numbers, but `{}` has type `{}`",
+                    name.name,
+                    var.ty()
+                ),
+            ));
+        }
+        self.check_fresh(goal, ih)?;
+        let about: Vec<Term> = goal
+            .hyps
+            .iter()
+            .filter(|(_, h)| h.contains_var(&var))
+            .map(|(_, h)| h.clone())
+            .collect();
+        let statement = Term::imps(&about, &goal.target).map_err(kernel(span))?;
+        let motive = Term::lam(&var, &statement).map_err(kernel(span))?;
+        let taken = goal.taken_names();
+        let smaller = ["m", "k", "j", "i"]
+            .into_iter()
+            .map(Name::new)
+            .find(|n| !taken.contains(n) && self.base_scope.lookup(n.as_str()).is_none())
+            .unwrap_or_else(|| Name::new("smaller"));
+        let smaller = Term::free(smaller, nat.clone());
+        let lt = self
+            .env
+            .theory()
+            .generic_constant("lt")
+            .and_then(|lt| Term::apps(&lt, &[smaller.clone(), var.clone()]))
+            .map_err(kernel(span))?;
+        let hypothesis = motive
+            .beta_apply(&smaller)
+            .and_then(|known| Term::imp(&lt, &known))
+            .and_then(|known| Term::forall(&smaller, &known))
+            .map_err(kernel(span))?;
+        let Some(info) = self.env.theorem_exact(&Name::new("Nat.arith_strong")) else {
+            return Err(Diagnostic::new(
+                span,
+                "natural numbers are not available here".to_string(),
+            ));
+        };
+        let parameters = [
+            (
+                Term::free("P", hol_kernel::Type::fun(nat, hol_kernel::Type::prop())),
+                motive.clone(),
+            ),
+            (Term::free("n", var.ty().clone()), var.clone()),
+        ];
+        let principle = hol_kernel::inst(&info.thm, &parameters)
+            .and_then(|thm| hol_kernel::beta_norm(&thm))
+            .map_err(kernel(span))?;
+        let mut hyps = goal.hyps.clone();
+        hyps.push((Name::new(&ih.name), hypothesis.clone()));
+        let subgoal = Goal {
+            hyps,
+            ..goal.clone()
+        };
+        let just: Justification = Box::new(move |thms| {
+            let mut step = thms[0].clone();
+            for h in about.iter().rev() {
+                step = imp_intro(h, &step)?;
+            }
+            let step = forall_intro(&var, &imp_intro(&hypothesis, &step)?)?;
+            let mut result = imp_elim(&principle, &step)?;
+            for h in &about {
+                result = imp_elim(&result, &assume(h)?)?;
+            }
+            Ok(result)
+        });
+        state.close(vec![subgoal], just);
         Ok(())
     }
 

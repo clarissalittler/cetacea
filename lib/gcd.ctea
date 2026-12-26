@@ -1,0 +1,346 @@
+import divisibility.ctea
+
+mode constructive
+
+-- Greatest common divisors by the Euclidean algorithm: replace `a, b` by
+-- `b, a mod b` until the second number is 0.
+
+defrec Nat.gcdNext (a b rest : Nat) : Nat on b
+| zero => a
+| succ j => rest
+
+defrec Nat.gcdSteps (steps a b : Nat) : Nat on steps
+| zero => a
+| succ k => Nat.gcdNext(a, b, Nat.gcdSteps(k, b, Nat.mod(a, b)))
+
+def Nat.gcd (a b : Nat) : Nat := Nat.gcdSteps(succ(b), a, b)
+
+-- The greatest common divisor, never negative; `gcd(0, 0)` is 0.
+def gcd (a b : Int) : Int := Int.of(Nat.gcd(Int.size(a), Int.size(b)))
+
+theorem Nat.gcd_steps_spec (steps : Nat)
+  : forall a b : Nat, b < steps ->
+      Divides(Int.of(Nat.gcdSteps(steps, a, b)), Int.of(a))
+      /\ (Divides(Int.of(Nat.gcdSteps(steps, a, b)), Int.of(b))
+      /\ exists x y : Int, Int.of(Nat.gcdSteps(steps, a, b)) = Int.of(a) * x + Int.of(b) * y) := by
+  induction steps with
+  | zero =>
+      intro a b h
+      exfalso
+      arith
+  | succ k ih =>
+      intro a b h
+      cases b with
+      | zero =>
+          simp
+          split
+          exact divides_refl
+          split
+          exact divides_zero
+          exists 1
+          exists 0
+          arith
+      | succ j =>
+          have pos : 0 < succ(j) := by
+            arith
+          have spec := Nat.mod_spec {n := a} pos
+          have small : Nat.mod(a, succ(j)) < k := by
+            arith
+          have known := ih (succ(j)) (Nat.mod(a, succ(j))) small
+          have value : Nat.gcdSteps(succ(k), a, succ(j)) = Nat.gcdSteps(k, succ(j), Nat.mod(a, succ(j))) := by
+            refl
+          rewrite all -> value
+          have whole : Int.of(a) = Int.of(succ(j)) * Int.of(Nat.div(a, succ(j))) + Int.of(Nat.mod(a, succ(j))) := by
+            have same : Int.of(a) = Int.of(succ(j) * Nat.div(a, succ(j)) + Nat.mod(a, succ(j))) := by
+              rewrite <- spec.left
+              refl
+            arith
+          split
+          rewrite -> whole
+          apply divides_add
+          apply divides_mul
+          exact known.left
+          exact known.right.left
+          split
+          exact known.left
+          obtain x hx := known.right.right
+          obtain y hy := hx
+          exists y
+          exists x - Int.of(Nat.div(a, succ(j))) * y
+          rewrite -> hy
+          rewrite -> whole
+          arith
+
+theorem divides_size (d n : Int) : Divides(d, Int.of(Int.size(n))) <-> Divides(d, n) := by
+  cases Int.size_cases {x := n} with
+  | left e =>
+      rewrite <- e
+      split
+      intro h
+      exact h
+      intro h
+      exact h
+  | right e =>
+      have back : Int.of(Int.size(n)) = -n := by
+        arith
+      rewrite -> back
+      exact divides_neg_iff
+
+theorem gcd_divides_left (a b : Int) : Divides(gcd(a, b), a) := by
+  rewrite <- divides_size
+  unfold gcd
+  unfold Nat.gcd
+  have small : Int.size(b) < succ(Int.size(b)) := by
+    arith
+  have known := Nat.gcd_steps_spec {steps := succ(Int.size(b))} (Int.size(a)) (Int.size(b)) small
+  exact known.left
+
+theorem gcd_divides_right (a b : Int) : Divides(gcd(a, b), b) := by
+  rewrite <- divides_size
+  unfold gcd
+  unfold Nat.gcd
+  have small : Int.size(b) < succ(Int.size(b)) := by
+    arith
+  have known := Nat.gcd_steps_spec {steps := succ(Int.size(b))} (Int.size(a)) (Int.size(b)) small
+  exact known.right.left
+
+-- The greatest common divisor is a combination of the two numbers.
+theorem bezout (a b : Int) : exists x y : Int, gcd(a, b) = a * x + b * y := by
+  have small : Int.size(b) < succ(Int.size(b)) := by
+    arith
+  have known := Nat.gcd_steps_spec {steps := succ(Int.size(b))} (Int.size(a)) (Int.size(b)) small
+  obtain x hx := known.right.right
+  obtain y hy := hx
+  have value : gcd(a, b) = Int.of(Int.size(a)) * x + Int.of(Int.size(b)) * y := by
+    unfold gcd
+    unfold Nat.gcd
+    exact hy
+  have left_part : exists u : Int, Int.of(Int.size(a)) * x = a * u := by
+    cases Int.size_cases {x := a} with
+    | left e =>
+        exists x
+        rewrite <- e
+        refl
+    | right e =>
+        exists -x
+        have back : Int.of(Int.size(a)) = -a := by
+          arith
+        rewrite -> back
+        arith
+  have right_part : exists v : Int, Int.of(Int.size(b)) * y = b * v := by
+    cases Int.size_cases {x := b} with
+    | left e =>
+        exists y
+        rewrite <- e
+        refl
+    | right e =>
+        exists -y
+        have back : Int.of(Int.size(b)) = -b := by
+          arith
+        rewrite -> back
+        arith
+  obtain u hu := left_part
+  obtain v hv := right_part
+  exists u
+  exists v
+  rewrite -> value
+  rewrite -> hu
+  rewrite -> hv
+  refl
+
+theorem gcd_nonneg (a b : Int) : 0 <= gcd(a, b) := by
+  unfold gcd
+  arith
+
+theorem gcd_greatest (d a b : Int) : Divides(d, a) -> Divides(d, b) -> Divides(d, gcd(a, b)) := by
+  intro ha hb
+  obtain x hx := bezout {a := a; b := b}
+  obtain y hy := hx
+  rewrite -> hy
+  apply divides_add
+  exact divides_mul ha
+  exact divides_mul hb
+
+theorem gcd_pos (a b : Int) : not (a = 0 /\ b = 0) -> 0 < gcd(a, b) := by
+  intro h
+  have low := gcd_nonneg {a := a; b := b}
+  have either : gcd(a, b) = 0 \/ 0 < gcd(a, b) := by
+    arith
+  cases either with
+  | left zero =>
+      exfalso
+      apply h
+      have ha := gcd_divides_left {a := a; b := b}
+      have hb := gcd_divides_right {a := a; b := b}
+      rewrite -> zero at ha
+      rewrite -> zero at hb
+      obtain x hx := ha
+      obtain y hy := hb
+      split
+      arith
+      arith
+  | right pos =>
+      exact pos
+
+-- What it means to be a greatest common divisor, without computing one.
+def IsGcd (d a b : Int) : Prop
+  := 0 <= d /\ (Divides(d, a) /\ Divides(d, b))
+    /\ (forall e : Int, Divides(e, a) -> Divides(e, b) -> Divides(e, d))
+
+theorem gcd_is_gcd (a b : Int) : IsGcd(gcd(a, b), a, b) := by
+  split
+  exact gcd_nonneg
+  split
+  split
+  exact gcd_divides_left
+  exact gcd_divides_right
+  intro e ha hb
+  exact gcd_greatest ha hb
+
+theorem divides_antisymm (a b : Int) : 0 <= a -> 0 <= b -> Divides(a, b) -> Divides(b, a) -> a = b := by
+  intro ha hb hab hba
+  have zero_or : (a = 0 \/ 0 < a) /\ (b = 0 \/ 0 < b) := by
+    split
+    arith
+    arith
+  cases zero_or.left with
+  | left e =>
+      rewrite -> e at hab
+      obtain k hk := hab
+      arith
+  | right pa =>
+      cases zero_or.right with
+      | left e =>
+          rewrite -> e at hba
+          obtain k hk := hba
+          arith
+      | right pb =>
+          have one := divides_le pb hab
+          have two := divides_le pa hba
+          arith
+
+theorem gcd_unique (d a b : Int) : IsGcd(d, a, b) -> gcd(a, b) = d := by
+  intro h
+  apply divides_antisymm
+  exact gcd_nonneg
+  exact h.left
+  exact h.right.right (gcd(a, b)) gcd_divides_left gcd_divides_right
+  exact gcd_greatest h.right.left.left h.right.left.right
+
+theorem gcd_comm (a b : Int) : gcd(a, b) = gcd(b, a) := by
+  apply gcd_unique
+  split
+  exact gcd_nonneg
+  split
+  split
+  exact gcd_divides_right
+  exact gcd_divides_left
+  intro e ha hb
+  exact gcd_greatest hb ha
+
+theorem gcd_zero (a : Int) : 0 <= a -> gcd(a, 0) = a := by
+  intro h
+  apply gcd_unique
+  split
+  exact h
+  split
+  split
+  exact divides_refl
+  exact divides_zero
+  intro e ha hb
+  exact ha
+
+-- Two numbers and their difference: subtracting a multiple of one from
+-- the other changes no common divisor.
+theorem gcd_sub_multiple (a b q : Int) : gcd(a, b) = gcd(b, a - b * q) := by
+  apply gcd_unique
+  split
+  exact gcd_nonneg
+  split
+  split
+  have split_a : a = (a - b * q) + b * q := by
+    arith
+  have sum : Divides(gcd(b, a - b * q), (a - b * q) + b * q) := by
+    apply divides_add
+    exact gcd_divides_right
+    apply divides_mul
+    exact gcd_divides_left
+  rewrite <- split_a at sum
+  exact sum
+  exact gcd_divides_left
+  intro e ha hb
+  apply gcd_greatest
+  exact hb
+  apply divides_sub
+  exact ha
+  apply divides_mul
+  exact hb
+
+-- One line of the Euclidean algorithm.
+theorem gcd_step (a b : Int) : 0 < b -> gcd(a, b) = gcd(b, mod(a, b)) := by
+  intro h
+  have same : mod(a, b) = a - b * div(a, b) := by
+    arith
+  rewrite -> same
+  exact gcd_sub_multiple
+
+def Coprime (a b : Int) : Prop := gcd(a, b) = 1
+
+theorem coprime_combination (a b x y : Int) : a * x + b * y = 1 -> Coprime(a, b) := by
+  intro h
+  unfold Coprime
+  apply gcd_unique
+  split
+  arith
+  split
+  split
+  exact one_divides
+  exact one_divides
+  intro e ha hb
+  rewrite <- h
+  apply divides_add
+  exact divides_mul ha
+  exact divides_mul hb
+
+theorem coprime_divides (a b c : Int) : Coprime(a, b) -> Divides(a, b * c) -> Divides(a, c) := by
+  intro h hd
+  unfold Coprime at h
+  obtain x hx := bezout {a := a; b := b}
+  obtain y hy := hx
+  have one : a * x + b * y = 1 := by
+    rewrite <- hy
+    exact h
+  have whole : c = a * (x * c) + (b * c) * y := by
+    have scaled : (a * x + b * y) * c = 1 * c := by
+      rewrite -> one
+      refl
+    arith
+  rewrite -> whole
+  apply divides_add
+  exists x * c
+  refl
+  apply divides_mul
+  exact hd
+
+-- Euclid's lemma.
+theorem prime_divides_mul (p a b : Int)
+  : Prime(p) -> Divides(p, a * b) -> Divides(p, a) \/ Divides(p, b) := by
+  intro hp h
+  unfold Prime at hp
+  have positive : 0 < gcd(p, a) := by
+    apply gcd_pos
+    intro both
+    have e := both.left
+    have big := hp.left
+    arith
+  cases hp.right (gcd(p, a)) positive gcd_divides_left with
+  | left one =>
+      right
+      apply coprime_divides {b := a}
+      exact one
+      exact h
+  | right all =>
+      left
+      have known := gcd_divides_right {a := p; b := a}
+      rewrite -> all at known
+      exact known

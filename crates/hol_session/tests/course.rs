@@ -161,3 +161,27 @@ fn manifests_match_direct_imports_exactly_including_cached_checks() {
         assert!(check_manifest(&submission, &Manifest::default()).complete);
     }
 }
+
+#[test]
+fn an_assignment_pins_the_definitions_its_theorems_are_about() {
+    let skeleton = "logic fol
+-- Handed out.
+def Both (P Q : Prop) : Prop
+  := P /\\ Q
+theorem required (P Q : Prop) : Both(P, Q) -> P := by
+  intro h
+  exact h.left
+";
+    let manifest = manifest_from_result(&check(skeleton, Policy::default()), "Test", None);
+    assert_eq!(manifest.setup, ["def Both (P Q : Prop) : Prop := P /\\ Q"]);
+    let respaced = skeleton
+        .replace("Prop\n  :=", "Prop :=")
+        .replace("-- Handed out.", "def Mine : Prop := True");
+    let report = check_manifest(&check(&respaced, Policy::default()), &manifest);
+    assert!(report.complete, "{:?}", report.violations);
+    // Every theorem still checks, but it no longer says the same.
+    let changed = skeleton.replace(":= P /\\ Q", ":= P /\\ (Q /\\ P)");
+    let report = check_manifest(&check(&changed, Policy::default()), &manifest);
+    assert_eq!(report.theorems[0].status, "accepted");
+    assert!(!report.complete);
+}

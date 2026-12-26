@@ -1,0 +1,60 @@
+logic hol
+import std/divisibility.ctea
+import std/hoare.ctea
+
+-- Hoare logic. The state of a program with one variable `x : Int` is just
+-- that integer, and `x := e` is `assign(fun x : Int => e)`.
+
+def CountDown : Cmd Int := while(fun x : Int => 0 < x, assign(fun x : Int => x - 1))
+
+theorem count_down_ends_at_zero
+  : Triple(fun x : Int => 0 <= x, CountDown, fun x : Int => x = 0) := by
+  unfold CountDown
+  -- The invariant is `0 <= x`.
+  apply hoare_consequence {P2 := fun x : Int => 0 <= x; Q2 := fun x : Int => 0 <= x /\ not (0 < x)}
+  intro x h
+  exact h
+  apply hoare_while
+  intro s t before run
+  simp at run
+  obtain nonneg goes_on := before
+  rewrite -> run
+  arith
+  intro x h
+  obtain nonneg stopped := h
+  arith
+
+-- Programs with more variables keep them in a data type, one field each.
+data Vars
+| vars(Int, Int)
+
+defrec Vars.x (s : Vars) : Int on s
+| vars a b => a
+
+defrec Vars.y (s : Vars) : Int on s
+| vars a b => b
+
+-- x := x + y ; y := x - y ; x := x - y swaps the two variables.
+def Swap : Cmd Vars
+  := seq(assign(fun s : Vars => vars(Vars.x(s) + Vars.y(s), Vars.y(s))),
+     seq(assign(fun s : Vars => vars(Vars.x(s), Vars.x(s) - Vars.y(s))),
+         assign(fun s : Vars => vars(Vars.x(s) - Vars.y(s), Vars.y(s)))))
+
+theorem swap_swaps (a b : Int)
+  : Triple(fun s : Vars => Vars.x(s) = a /\ Vars.y(s) = b, Swap,
+           fun s : Vars => Vars.x(s) = b /\ Vars.y(s) = a) := by
+  intro s t before run
+  unfold Swap at run
+  simp at run
+  obtain u hu := run
+  obtain first rest := hu
+  obtain v hv := rest
+  obtain second third := hv
+  obtain hx hy := before
+  rewrite all -> third
+  rewrite all -> second
+  rewrite all -> first
+  simp
+  split
+  arith
+  arith

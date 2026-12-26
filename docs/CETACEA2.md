@@ -140,6 +140,14 @@ available, suggested tactics never include anything the section
 forbids, and the theorem library marks entries that are out of bounds.
 Share links carry the section.
 
+## Checking many files
+
+`cetacea2 --batch` reads requests from standard input, one JSON object
+per line, and prints one report per line. A request has a `source` and may
+have a `tier`, a `policy`, an `assignment` and `symbols`. It keeps the
+library between requests, which makes it much faster than a run for each
+file, and a request can import only library files. The graders use it.
+
 ## What the kernel did: recorded derivations
 
 The kernel is LCF style: only its primitive rules can build a theorem,
@@ -212,6 +220,22 @@ all required theorems are accepted, the imports are allowed, and the
 whole file passes checking under the policy. The CLI exits successfully
 under the same conditions.
 
+The manifest also holds the skeleton's own definitions, since changing
+one changes what the theorems say. Students may add definitions and
+theorems of their own.
+
+To grade a whole class, give the skeleton (or a manifest) and the folder
+or .zip that the course site gives you:
+
+```sh
+python3 scripts/grade_assignment.py hw3_skeleton.ctea submissions.zip --csv grades.csv
+```
+
+`--course FILE --section ID` grades under a section's rules, and
+`--details` says what became of each theorem. A file that adds an axiom,
+changes a definition or imports something else gets no credit, and the
+table says why.
+
 To hand the assignment out through the browser, open the skeleton in
 the web UI, and share it: the link carries the source, and if you add
 the manifest as `#assignment=...` (see `scripts/`), the UI shows an
@@ -228,7 +252,8 @@ On a `sorry` or `admit` line the goal pane shows what that placeholder
 stands for. Choosing a suggestion replaces the placeholder, leaving a
 fresh `sorry` for each new subgoal. Elsewhere suggestions insert after
 the selected line. Expand the count to see other goals. **Explain**
-describes the current step and can show the full proof.
+describes the current step, and can show the full proof or retell a
+finished one as paragraphs of a written proof.
 
 **Reference** opens the tactic guide and searchable theorem library.
 **Share** copies a link to the file. **Save** downloads it. The logic
@@ -250,12 +275,29 @@ quoted error against the checker.
 
 ### The games
 
-`web2/game.html` has two games in the style of the Natural Number Game. The
+`web2/game.html` has three games in the style of the Natural Number Game. The
 player types one tactic at a time. Logic and Set Worlds has 97 levels on
 quantifiers, sets and families of sets; see [SET_WORLDS.md](SET_WORLDS.md).
 Number Worlds has 83 levels that build arithmetic from `0`, `succ` and the equations for `+`
 and `*`; see [NUMBER_WORLDS.md](NUMBER_WORLDS.md) for how to assign, grade
-and extend either one.
+and extend them. Proof Worlds has 75 levels on the proofs of the courses:
+parity, divisibility, recurrences, functions and relations, with claims that
+may be true or false; see [PROOF_WORLDS.md](PROOF_WORLDS.md).
+
+### Practice problems
+
+`web2/practice.html` has problems on the topics that are computations rather
+than proofs: truth tables, Euclid's algorithm with a trace, adjacency
+matrices and counting walks, minimum spanning trees by Kruskal's or Prim's
+algorithm, and expected value. It makes a new problem each time, checks the
+steps as well as the answer, and says where the first mistake is.
+
+A link such as `practice.html#euclid/1234` always leads to the same problem.
+Students cannot enter a problem of their own, so the page will not do their
+homework. Nothing is graded or sent anywhere.
+
+The problems and the checks are in `web2/practice-core.js`, and
+`scripts/test_practice.mjs` tests them on many problems of each kind.
 
 ## Sets in symbols
 
@@ -321,9 +363,12 @@ Compilation is also bounded (512 nodes, depth 64).
 This is diagnostic search, not a proof rule or a decision procedure.
 No countermodel found means **unknown**, not valid. Definitions, sets,
 datatypes, arithmetic, and higher-order binders are deliberately declined
-by this search. Arithmetic has its own, and so do sets: statements about
-sets, families, relations and products are evaluated in full with one, two
-and three objects, up to a million steps, unless the file has an axiom.
+by this search. Arithmetic has its own: natural numbers, integers and real
+numbers (at a few fractions), with up to eight variables to choose. It
+computes a variable that a hypothesis gives, as in `a = 2 * x`, and looks
+inside definitions such as `Even` and `Divides`. Sets have one too:
+statements about sets, families, relations and products are evaluated in
+full with one, two and three objects, up to a million steps, unless the file has an axiom.
 Supported declared axioms constrain candidate worlds. Any unsupported
 axiom, including a polymorphic axiom, disables first-order search rather
 than being ignored. In particular, the full prelude currently imports an
@@ -430,6 +475,50 @@ and `card_remainders` counts them.
 `p`. `prime_divisor` gives every integer above 1 a prime divisor.
 `examples/integers.ctea` ends with Euclid's proof that there is always a
 larger prime.
+
+### Greatest common divisors
+
+`std/gcd.ctea` has `gcd(a, b)` for integers, found by the Euclidean
+algorithm, so `decide` works out `gcd(84, 30) = 6`.
+
+| Name | Says |
+| --- | --- |
+| `gcd_step` | one line of the algorithm: `gcd(a, b) = gcd(b, mod(a, b))` when `0 < b` |
+| `gcd_divides_left`, `gcd_divides_right`, `gcd_greatest` | it divides both numbers, and every common divisor divides it |
+| `gcd_unique` | whatever satisfies `IsGcd(d, a, b)` is `gcd(a, b)` |
+| `bezout` | `gcd(a, b)` is `a * x + b * y` for some integers `x` and `y` |
+| `Coprime(a, b)`, `coprime_combination`, `coprime_divides` | no common divisor above 1 |
+| `prime_divides_mul` | Euclid's lemma: a prime that divides a product divides one of the factors |
+
+### Functions and relations
+
+`std/function.ctea` is about functions as values, `f : A -> B`:
+`OneToOne(f)`, `Onto(f)`, `Bijection(f)`, `Inverse(f, g)` and
+`compose(g, f)`, which does `f` first. (`std/fun.ctea` treats a function
+as a relation, and `InjectiveOn` in `std/card.ctea` is about a set.)
+
+`std/relation.ctea` is about relations on a type, `R : A -> A -> Prop`:
+`Reflexive`, `Symmetric`, `Transitive`, `Antisymmetric`, `Equivalence`,
+`PartialOrder` and `TotalOrder`. `Class(R, a)` is an equivalence class
+and `Classes(R)` the set of them all. `class_eq` says that related
+elements have the same class, `classes_partition` that the classes
+divide the type into parts that do not overlap, and
+`same_part_equivalence` goes back from the parts to a relation.
+`Least(R, S, a)` and `Minimal(R, S, a)` are about an order.
+`examples/relations.ctea` uses all three files.
+
+### Programs and Hoare logic
+
+`std/hoare.ctea` has the small programming language of the CS 250 notes.
+`Triple(P, c, Q)` is `{P} c {Q}`: if `P` holds before and `c` finishes,
+`Q` holds after. The state is any type: `Int` for a program with one
+variable, or a data type with a field for each. An assignment is the
+function that makes the new state, so `x := x - 1` is
+`assign(fun x : Int => x - 1)`; the rest is `skip`, `seq(c, d)`,
+`ifThen(b, c, d)` and `while(b, c)`. The rules `hoare_assign`,
+`hoare_seq`, `hoare_if`, `hoare_while` (with the loop invariant) and
+`hoare_consequence` are theorems, proved from what running a program
+means. `examples/programs.ctea` checks a loop and a swap.
 
 ### Real numbers
 
@@ -559,6 +648,27 @@ The main theorems:
 
 `examples/multigraphs.ctea` has a small graph with parallel edges and a
 loop.
+
+### Recurrences and strong induction
+
+A recursive definition may use the two values before the one it defines:
+
+```
+defrec fib (n : Nat) : Nat on n
+| 0 => 0
+| 1 => 1
+| k + 2 => fib(k) + fib(k + 1)
+```
+
+`refl` proves each line as written, and `decide` computes with it.
+`0`, `1`, `k + 1` and `k + 2` can stand for `zero` and `succ(k)` in any
+definition by recursion on a natural number.
+
+`strong_induction n with ih` replaces the goal by the same goal with `ih`,
+which is the statement for every `m < n`. Hypotheses about `n` become
+conditions of `ih`. There is no base case to write, so the proof usually
+goes on with `cases n with`. A case that takes one tactic can go on the
+line of its name, as in `| zero => refl`. See `examples/recurrences.ctea`.
 
 ### `arith`
 

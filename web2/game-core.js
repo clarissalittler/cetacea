@@ -18,6 +18,22 @@ export function indexLevels(game) {
   return byId;
 }
 
+/**
+ * A level that asks whether a claim is true can be finished from either
+ * side. Its two sides are levels with the same rules, and the other one
+ * is called `<id>_is_false`.
+ */
+export function sideOf(level, holds) {
+  return holds || !level.disproof ? level : { ...level, id: `${level.id}_is_false`, statement: level.disproof };
+}
+
+/** The level that a theorem in a saved file finishes: {level, holds}. */
+export function levelOfTheorem(levels, name) {
+  if (levels.has(name)) return { level: levels.get(name), holds: true };
+  const level = levels.get(name.replace(/_is_false$/, ""));
+  return level?.disproof ? { level, holds: false } : null;
+}
+
 function indent(text, spaces) {
   const pad = " ".repeat(spaces);
   return text.split("\n").map((line) => (line.trim() ? pad + line : "")).join("\n");
@@ -73,6 +89,8 @@ function describe(diagnostic, level) {
     notes: diagnostic.notes.filter((note) =>
       // The goal and what is given are already on the screen.
       !/^(target:|[\w']+ :) /.test(note)
+      // Whether the claim holds is for the player to find out.
+      && !(level.disproof && /\bis false when /.test(note))
       && (level.available.tactics.includes("revert") || !note.includes("`revert "))),
   };
 }
@@ -92,12 +110,12 @@ export async function checkLevel(check, game, levels, level, body) {
     .filter((step) => step.placeholder)
     .map((step) => ({ line: step.line, goal: step.placeholder[0], waiting: step.placeholder.length }));
   const declared = result.declarations.filter((d) => !d.is_imported);
-  if (!errors.length && declared.length !== level.available.levels.length + 1) {
+  const own = declared[declared.length - 1];
+  if (!errors.length && own?.name !== level.id) {
     errors.push({ message: "a proof can only contain tactics", notes: [], line: 0 });
   }
-  const own = declared.find((d) => d.name === level.id);
   const passed = !errors.length && Boolean(own) && !own.tactics.includes("sorry");
-  return { errors, steps, holes, passed, initial: mine ? mine.initial : [] };
+  return { errors, steps, holes, passed, initial: mine ? mine.initial : [], paper: passed ? mine.paper : [] };
 }
 
 /** Names that a new hypothesis or variable must not reuse. */
@@ -125,6 +143,9 @@ function fresh(taken, ...wanted) {
  * arms could take is offered and the checker picks the one that fits.
  */
 function expansions(text, level, goal) {
+  // A claim to be proved first: `have h : P`, with its proof still to come.
+  const claim = text.match(/^(have [\w']+ : (?:(?!:=).)+?)(?: := by)?$/);
+  if (claim) return [`${claim[1]} := by\n  sorry\nsorry`];
   const block = text.match(/^(induction|cases)\s+(.+?)(?:\s+with(?:\s+([\w'\s]*))?)?$/);
   if (!block) return [text];
   const [, tactic, subject, given] = block;
@@ -139,8 +160,9 @@ function expansions(text, level, goal) {
   }
   const known = goal.hyps.find(([name]) => name === subject);
   const bound = known && known[1].match(/^(?:exists|∃) (\w+)/);
-  const first = names[0] || (bound ? fresh(taken, bound[1]) : fresh(taken, "h1", "h"));
-  const second = names[1] || (bound ? fresh(taken, `h${first}`) : fresh(taken, "h2", "h"));
+  const numbered = Array.from({ length: 20 }, (_, i) => `h${i + 1}`);
+  const first = names[0] || fresh(taken, ...(bound ? [bound[1]] : numbered));
+  const second = names[1] || fresh(taken, ...(bound ? [`h${first}`] : numbered));
   return [
     withArms(`left ${first}`, `right ${second}`),
     withArms(`intro ${first} ${second}`),
@@ -211,6 +233,46 @@ export async function playTactic(check, game, levels, level, body, hole, typed) 
   return { error: failure };
 }
 
+/** The parts of a sentence of a paper proof: text, and blanks {choices}
+ * whose first choice is the right one. */
+export function sentenceParts(sentence) {
+  return sentence.split(/\{\{(.*?)\}\}/).map((part, i) =>
+    (i % 2 ? { choices: part.split("|").map((choice) => choice.trim()) } : part)).filter((part) => part !== "");
+}
+
+/** The same shuffle every time, and never the right order. */
+export function shuffled(count, seed) {
+  let state = [...seed].reduce((sum, c) => (sum * 31 + c.charCodeAt(0)) >>> 0, 7);
+  const random = (n) => {
+    state = (Math.imul(state, 1103515245) + 12345) >>> 0;
+    return (state >>> 8) % n;
+  };
+  const order = [...Array(count).keys()];
+  do {
+    for (let i = count - 1; i > 0; i--) {
+      const j = random(i + 1);
+      [order[i], order[j]] = [order[j], order[i]];
+    }
+  } while (count > 1 && order.every((item, i) => item === i));
+  return order;
+}
+
+/**
+ * Check a paper proof: `placed` holds the sentences in the player's order,
+ * each {index, picks} with what was picked for its blanks. Resolves the
+ * first problem as {at, blank?}, or null when the proof is right.
+ */
+export function paperProblem(paper, placed) {
+  for (let at = 0; at < paper.length; at++) {
+    if (at >= placed.length) return { at, missing: true };
+    if (placed[at].index !== at) return { at };
+    const blanks = sentenceParts(paper[at]).filter((part) => part.choices);
+    const blank = blanks.findIndex(({ choices }, i) => placed[at].picks[i] !== choices[0]);
+    if (blank >= 0) return { at, blank };
+  }
+  return null;
+}
+
 /** What makes the open goal false, such as "n = 0" or "A = ∅", or null. */
 export async function counterexample(check, game, levels, level, body, hole) {
   const probe = replaceLine(body, hole.line, "show_goal");
@@ -266,10 +328,13 @@ export function readProofs(text) {
   return proofs;
 }
 
-/** The player's finished proofs as one file that Cetacea can check. */
+/**
+ * The player's finished proofs, by theorem name, as one file that Cetacea
+ * can check.
+ */
 export function writeProofs(game, levels, solved, player) {
   const cited = (body) => new Set(body.match(/\w+/g) || []);
-  const needed = new Set(solved.keys());
+  const needed = new Set([...solved.keys()].map((name) => levelOfTheorem(levels, name).level.id));
   for (const body of solved.values()) {
     for (const word of cited(body)) if (levels.has(word)) needed.add(word);
   }
@@ -279,8 +344,9 @@ export function writeProofs(game, levels, solved, player) {
     const here = world.levels.filter((level) => needed.has(level.id));
     if (here.length) text += `\n-- ${world.title}\n`;
     for (const level of here) {
-      const body = solved.get(level.id) || "sorry  -- used by a later proof, not finished yet";
-      text += `\ntheorem ${level.statement} := by\n${indent(body, 2)}\n`;
+      const side = [sideOf(level, true), sideOf(level, false)].find(({ id }) => solved.has(id)) || level;
+      const body = solved.get(side.id) || "sorry  -- used by a later proof, not finished yet";
+      text += `\ntheorem ${side.statement} := by\n${indent(body, 2)}\n`;
     }
   }
   return text;

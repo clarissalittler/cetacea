@@ -1,0 +1,183 @@
+mode constructive
+
+import set.ctea
+
+-- Relations on a type: `R : A -> A -> Prop`, with the words the course
+-- uses about them, equivalence classes and partial orders.
+
+def Reflexive (A : Type) (R : A -> A -> Prop) : Prop := forall x : A, R(x, x)
+
+def Symmetric (A : Type) (R : A -> A -> Prop) : Prop := forall x y : A, R(x, y) -> R(y, x)
+
+def Transitive (A : Type) (R : A -> A -> Prop) : Prop
+  := forall x y z : A, R(x, y) -> R(y, z) -> R(x, z)
+
+def Antisymmetric (A : Type) (R : A -> A -> Prop) : Prop
+  := forall x y : A, R(x, y) -> R(y, x) -> x = y
+
+def Equivalence (A : Type) (R : A -> A -> Prop) : Prop
+  := Reflexive(R) /\ Symmetric(R) /\ Transitive(R)
+
+def PartialOrder (A : Type) (R : A -> A -> Prop) : Prop
+  := Reflexive(R) /\ Antisymmetric(R) /\ Transitive(R)
+
+def TotalOrder (A : Type) (R : A -> A -> Prop) : Prop
+  := PartialOrder(R) /\ (forall x y : A, R(x, y) \/ R(y, x))
+
+-- The equivalence class of `a`: everything related to it.
+def Class (A : Type) (R : A -> A -> Prop) (a : A) : Set A := { x : A | R(x, a) }
+
+-- The set of all the classes.
+def Classes (A : Type) (R : A -> A -> Prop) : Set (Set A)
+  := { S : Set A | exists a : A, S = Class(R, a) }
+
+theorem class_self (A : Type) (R : A -> A -> Prop) (a : A)
+  : Equivalence(R) -> a in Class(R, a) := by
+  intro h
+  show R(a, a)
+  exact h.left a
+
+theorem class_eq (A : Type) (R : A -> A -> Prop) (a b : A)
+  : Equivalence(R) -> R(a, b) -> Class(R, a) = Class(R, b) := by
+  intro h hab
+  apply subset_antisymm
+  intro x hx
+  show R(x, b)
+  exact h.right.right x a b hx hab
+  intro x hx
+  show R(x, a)
+  exact h.right.right x b a hx (h.right.left a b hab)
+
+theorem class_eq_iff (A : Type) (R : A -> A -> Prop) (a b : A)
+  : Equivalence(R) -> (Class(R, a) = Class(R, b) <-> R(a, b)) := by
+  intro h
+  split
+  intro same
+  have ha : a in Class(R, a) := class_self h
+  rewrite -> same at ha
+  exact ha
+  exact class_eq h
+
+-- Two classes that share a member are the same class.
+theorem class_eq_of_common (A : Type) (R : A -> A -> Prop) (a b x : A)
+  : Equivalence(R) -> x in Class(R, a) -> x in Class(R, b) -> Class(R, a) = Class(R, b) := by
+  intro h ha hb
+  apply class_eq h
+  exact h.right.right a x b (h.right.left x a ha) hb
+
+-- A partition of a type: no part is empty, everything is in a part, and
+-- parts that share a member are equal.
+def Partition (A : Type) (F : Set (Set A)) : Prop
+  := (forall S : Set A, S in F -> exists x : A, x in S)
+    /\ (forall x : A, exists S : Set A, S in F /\ x in S)
+    /\ (forall S T : Set A, forall x : A, S in F -> T in F -> x in S -> x in T -> S = T)
+
+theorem classes_partition (A : Type) (R : A -> A -> Prop)
+  : Equivalence(R) -> Partition(Classes(R)) := by
+  intro h
+  split
+  intro S hS
+  obtain a ha := hS
+  exists a
+  rewrite -> ha
+  exact class_self h
+  split
+  intro x
+  exists Class(R, x)
+  split
+  exists x
+  refl
+  exact class_self h
+  intro S T x hS hT hx hy
+  obtain a ha := hS
+  obtain b hb := hT
+  rewrite -> ha at hx
+  rewrite -> hb at hy
+  rewrite -> ha
+  rewrite -> hb
+  exact class_eq_of_common {x := x} h hx hy
+
+-- Being in the same part is an equivalence relation.
+def SamePart (A : Type) (F : Set (Set A)) (x y : A) : Prop
+  := exists S : Set A, S in F /\ (x in S /\ y in S)
+
+theorem same_part_equivalence (A : Type) (F : Set (Set A))
+  : Partition(F) -> Equivalence(fun x y : A => SamePart(F, x, y)) := by
+  intro h
+  split
+  intro x
+  obtain S hS := h.right.left x
+  exists S
+  split
+  exact hS.left
+  split
+  exact hS.right
+  exact hS.right
+  split
+  intro x y hxy
+  obtain S hS := hxy
+  exists S
+  split
+  exact hS.left
+  split
+  exact hS.right.right
+  exact hS.right.left
+  intro x y z hxy hyz
+  obtain S hS := hxy
+  obtain T hT := hyz
+  have same : S = T := h.right.right S T y hS.left hT.left hS.right.right hT.right.left
+  exists S
+  split
+  exact hS.left
+  split
+  exact hS.right.left
+  rewrite -> same
+  exact hT.right.right
+
+-- "Has the same value under `f`" is always an equivalence relation.
+theorem same_value_equivalence (A B : Type) (f : A -> B)
+  : Equivalence(fun x y : A => f(x) = f(y)) := by
+  split
+  intro x
+  refl
+  split
+  intro x y h
+  rewrite -> h
+  refl
+  intro x y z h k
+  rewrite -> h
+  exact k
+
+-- Least and minimal elements of a set under an order.
+def Least (A : Type) (R : A -> A -> Prop) (S : Set A) (a : A) : Prop
+  := a in S /\ (forall x : A, x in S -> R(a, x))
+
+def Minimal (A : Type) (R : A -> A -> Prop) (S : Set A) (a : A) : Prop
+  := a in S /\ (forall x : A, x in S -> R(x, a) -> x = a)
+
+theorem least_unique (A : Type) (R : A -> A -> Prop) (S : Set A) (a b : A)
+  : PartialOrder(R) -> Least(R, S, a) -> Least(R, S, b) -> a = b := by
+  intro h ha hb
+  apply h.right.left
+  exact ha.right b hb.left
+  exact hb.right a ha.left
+
+theorem least_minimal (A : Type) (R : A -> A -> Prop) (S : Set A) (a : A)
+  : PartialOrder(R) -> Least(R, S, a) -> Minimal(R, S, a) := by
+  intro h ha
+  split
+  exact ha.left
+  intro x hx below
+  apply h.right.left
+  exact below
+  exact ha.right x hx
+
+theorem subset_partial_order (A : Type) : PartialOrder(fun S T : Set A => S subset T) := by
+  split
+  intro S
+  exact subset_refl
+  split
+  intro S T h k
+  exact subset_antisymm h k
+  intro S T U h k
+  exact subset_trans h k

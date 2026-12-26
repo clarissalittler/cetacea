@@ -146,6 +146,9 @@ impl Evaluator {
                 .or_default()
                 .push(thm.clone());
         }
+        for (name, thms) in env.stepwise_equations() {
+            raw_equations.insert(name.clone(), thms.clone());
+        }
         Some(Evaluator {
             num,
             definitions: env

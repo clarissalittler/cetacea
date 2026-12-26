@@ -32,7 +32,7 @@ needs_later_milestone() {
 }
 
 tier_flags() {
-  if grep -qE '^data |\bList\b|\bTree\b|\bfunext\b' "$1"; then
+  if grep -qE '^data |\bList\b|\bTree\b|\bfunext\b|: [A-Z] -> [A-Z]\)' "$1"; then
     printf -- '--tier hol'
   elif grep -qE '\bNat\b|\bsucc\(|\badd\(|\bmul\(|\ble\(|\bsub\(|^defrec |[0-9]' "$1"; then
     printf -- '--tier fol_nat'

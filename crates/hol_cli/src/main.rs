@@ -3,12 +3,14 @@
 use std::process::ExitCode;
 
 use hol_session::{
-    check_manifest, check_path, manifest_with_policy, Course, Manifest, Options, Policy, Severity,
+    check_manifest, check_path, manifest_with_policy, Course, FrozenLibrary, Manifest, Options,
+    Policy, Session, Severity, VirtualFs,
 };
 use hol_syntax::Tier;
 
 const USAGE: &str = "usage: cetacea2 [options] FILE
        cetacea2 --course COURSE.json --list-sections
+       cetacea2 --batch
 
 checking:
   --tier fol|fol_nat|hol     logic tier when the file has no `logic` line
@@ -40,7 +42,14 @@ course sections:
 assignments:
   --make-assignment TITLE    print a manifest for the skeleton FILE
                              (includes the section's rules when one is given)
-  --assignment MANIFEST.json grade FILE against a manifest";
+  --assignment MANIFEST.json grade FILE against a manifest
+
+many files at once:
+  --batch                    read requests from standard input, one JSON
+                             object per line, and print one report per line;
+                             a request has a `source` and may have a `tier`,
+                             a `policy`, an `assignment` and `symbols`, and
+                             can import only `std/` files";
 
 fn usage() -> ExitCode {
     eprintln!("{USAGE}");
@@ -137,6 +146,78 @@ fn derivation_rows(
         .collect()
 }
 
+/// One line of `--batch` input.
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Request {
+    source: String,
+    #[serde(default)]
+    tier: Option<String>,
+    #[serde(default)]
+    symbols: bool,
+    #[serde(default)]
+    policy: Option<Policy>,
+    #[serde(default)]
+    assignment: Option<Manifest>,
+}
+
+/// Every file of the library directory, so that a request can read
+/// nothing else and an import prefix is checked only once.
+fn library(dir: &str) -> std::io::Result<FrozenLibrary> {
+    let mut fs = VirtualFs::default();
+    for entry in std::fs::read_dir(dir)? {
+        let path = entry?.path();
+        if path.extension().is_some_and(|ext| ext == "ctea") {
+            let name = path.file_name().unwrap_or_default().to_string_lossy();
+            fs.add(&format!("{dir}/{name}"), &std::fs::read_to_string(&path)?);
+        }
+    }
+    Ok(fs.freeze())
+}
+
+fn answer(library: &FrozenLibrary, base: &Options, line: &str) -> Result<String, String> {
+    let request: Request = serde_json::from_str(line).map_err(|e| e.to_string())?;
+    let mut opts = base.clone();
+    if let Some(tier) = &request.tier {
+        opts.tier = Some(Tier::parse(tier).ok_or(format!("unknown tier `{tier}`"))?);
+    }
+    opts.symbols |= request.symbols;
+    let opts = opts.resolve(
+        None,
+        None,
+        request.policy.as_ref(),
+        request.assignment.as_ref(),
+    )?;
+    let result = Session::new(library, opts).check(Some("submission.ctea"), &request.source);
+    let graded = request
+        .assignment
+        .as_ref()
+        .map(|manifest| check_manifest(&result, manifest));
+    let report = result.report_with_assignment(graded.as_ref());
+    serde_json::to_string(&report).map_err(|e| e.to_string())
+}
+
+fn batch(base: Options) -> ExitCode {
+    let dir = base.std_dir.clone().unwrap_or_else(|| "lib".to_string());
+    let library = match library(&dir) {
+        Ok(library) => library,
+        Err(error) => {
+            eprintln!("error: cannot read the library in `{dir}`: {error}");
+            return ExitCode::from(2);
+        }
+    };
+    for line in std::io::stdin().lines() {
+        let Ok(line) = line else {
+            return ExitCode::from(2);
+        };
+        let reply = answer(&library, &base, &line)
+            .unwrap_or_else(|error| serde_json::json!({ "error": error }).to_string());
+        // Standard output is flushed at the end of every line.
+        println!("{reply}");
+    }
+    ExitCode::SUCCESS
+}
+
 /// Stack for the checking thread. Parsing, elaboration and the kernel
 /// all recurse over terms, and a number is a tower of `succ`, so a
 /// legitimate file can need far more stack than a main thread gets,
@@ -174,6 +255,7 @@ fn run() -> ExitCode {
     let mut section: Option<String> = None;
     let mut list_sections = false;
     let mut derivation = false;
+    let mut batched = false;
     let mut file: Option<String> = None;
     while let Some(arg) = args.next() {
         match arg.as_str() {
@@ -231,6 +313,7 @@ fn run() -> ExitCode {
                 None => return usage(),
             },
             "--json" => json = true,
+            "--batch" => batched = true,
             "--derivation" => derivation = true,
             "--std" => match args.next() {
                 Some(dir) => opts.std_dir = Some(dir),
@@ -300,6 +383,10 @@ fn run() -> ExitCode {
             }
         }
         return ExitCode::SUCCESS;
+    }
+    if batched {
+        opts.policy = flags;
+        return batch(opts);
     }
     let Some(file) = file else {
         return usage();

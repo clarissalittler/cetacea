@@ -83,6 +83,11 @@ a.button { display: inline-block; padding: .5rem .9rem; border-radius: .4rem; te
 .bench h2, .shelf h2 { font-size: .85rem; color: var(--muted); margin: 0 0 .4rem; }
 .statement { margin: 0 0 1.3rem; }
 .statement code { font-size: 1.02rem; }
+.sides { display: grid; grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr)); gap: .6rem; margin-top: .8rem; }
+.side { display: block; text-align: left; padding: .6rem .8rem; border-color: var(--line); height: auto; }
+.side strong { margin-right: .5rem; }
+.side code { display: block; margin-top: .3rem; font-size: .92rem; }
+.side[aria-pressed="true"] { background: var(--tint); border-color: var(--accent); }
 .goal-tabs { margin-bottom: .8rem; }
 .goal-tabs button { border-color: var(--line); font-size: .88rem; }
 .sheet { background: var(--wash); border-radius: .7rem; padding: 1rem 1.2rem; }
@@ -122,6 +127,13 @@ a.button { display: inline-block; padding: .5rem .9rem; border-radius: .4rem; te
 .words { margin-top: 1rem; }
 .words ol { padding-left: 1.3rem; }
 .words li { margin: .3rem 0; }
+.words p { margin: .5rem 0; line-height: 1.65; }
+.written li { padding: .2rem 0; line-height: 1.9; }
+.written select { font: inherit; max-width: 100%; padding: .1rem .3rem; }
+.sentences { margin: .8rem 0; padding: 0; list-style: none; display: grid; gap: .4rem; }
+.sentences button { display: block; width: 100%; height: auto; text-align: left; padding: .5rem .7rem; border-color: var(--line); line-height: 1.6; }
+.blank { padding: 0 .8rem; border-bottom: 2px solid var(--accent); }
+.feedback.good { background: var(--tint); color: var(--ink); }
 .shelf section { margin-bottom: 1.5rem; }
 .shelf input { width: 100%; margin-bottom: .5rem; }
 .shelf ul { margin: 0; padding: 0; list-style: none; }

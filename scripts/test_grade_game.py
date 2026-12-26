@@ -94,6 +94,18 @@ class Grading(unittest.TestCase):
         self.assertEqual([row["total"] for row in rows], ["0", "2", "0"])
         self.assertEqual(rows[1]["name"], "'=1+1")
 
+    def test_a_claim_counts_once_and_only_from_the_right_side(self):
+        header = "-- Name: Ada\nlogic hol\n"
+        right = (
+            "theorem tf_even_sum_is_false : exists a b : Int, Even(a + b) /\\ not Even(a) := by\n"
+            "  exists 1\n  exists 1\n  split\n  decide\n  decide\n"
+        )
+        wrong = "theorem tf_even_sum : forall a b : Int, Even(a + b) -> Even(a) := by\n  intro a b h\n  decide\n"
+        rows, _ = grade(
+            {"a.ctea": header + right + wrong, "b.ctea": header + wrong}, "--worlds", "true_or_false"
+        )
+        self.assertEqual([(row["total"], row["out of"]) for row in rows], [("1", "9"), ("0", "9")])
+
 
 if __name__ == "__main__":
     unittest.main()

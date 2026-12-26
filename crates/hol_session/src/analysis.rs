@@ -9,7 +9,8 @@ use hol_kernel::{Name, Term, TermView};
 use hol_syntax::{parse_file, Command};
 use hol_tactics::Goal;
 
-use crate::{Decl, Diag, FileSystem, GoalView, Options, Session, Severity};
+use crate::paper::{paper_proof, split_arm, Paragraph};
+use crate::{Decl, DeclStatus, Diag, FileSystem, GoalView, Options, Session, Severity};
 
 #[derive(Clone, Debug, Serialize)]
 pub struct StepView {
@@ -38,6 +39,8 @@ pub struct TheoremView {
     pub end_line: u32,
     pub initial: Vec<GoalView>,
     pub steps: Vec<StepView>,
+    /// The proof in paragraphs, once it has no errors.
+    pub paper: Vec<Paragraph>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -131,7 +134,11 @@ pub fn analyze(
             .unwrap_or_default();
         let mut views = Vec::new();
         for step in steps {
-            let text = source_lines(source, step.span.line, step.span.line);
+            let mut text = source_lines(source, step.span.line, step.span.line);
+            // `| zero => refl` has its first tactic on the line of the case.
+            if let Some((_, tactic)) = split_arm(&text) {
+                text = tactic.to_string();
+            }
             let after: Vec<GoalView> = step.after.iter().map(|g| result.render_goal(g)).collect();
             let before: Vec<GoalView> = step.before.iter().map(|g| result.render_goal(g)).collect();
             let explanation = explain_step(&text, &before, &after, policy.arithmetic_by_hand);
@@ -152,7 +159,19 @@ pub fn analyze(
                 introduces: kernel.introduces,
             });
         }
+        // Citing an unfinished theorem does not make this proof unfinished.
+        let finished = result.decls.iter().any(|decl| {
+            decl.name == *name
+                && !decl.is_imported
+                && decl.status != DeclStatus::Failed
+                && !decl.tactics.iter().any(|t| t == "sorry" || t == "admit")
+        });
         theorems.push(TheoremView {
+            paper: if finished {
+                paper_proof(source, steps, |goal| result.render_goal(goal))
+            } else {
+                Vec::new()
+            },
             name: name.clone(),
             line: span.line,
             end_line: span.end_line,
@@ -351,6 +370,10 @@ fn explain_step(text: &str, before: &[GoalView], after: &[GoalView], by_hand: bo
                 words.next().unwrap_or("")
             )
         }
+        "strong_induction" => format!(
+            "Strong induction on `{}`: prove the statement, assuming it for every smaller number.",
+            rest.split_whitespace().next().unwrap_or("")
+        ),
         "obtain" => format!("Unpack `{}` into its parts.", rest),
         "exists" | "use" => format!("Use `{rest}` as the witness; now prove `{next}`."),
         "refl" | "rfl" if by_hand => {

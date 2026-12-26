@@ -90,4 +90,7 @@ await run("integers and primes", readFileSync(join(root, "examples/integers.ctea
 await run("languages", readFileSync(join(root, "examples/languages.ctea"), "utf8"), {}, (r) => r.ok === true || firstErr(r));
 await run("real numbers", readFileSync(join(root, "examples/reals.ctea"), "utf8"), {}, (r) => r.ok === true || firstErr(r));
 await run("counting and probability", readFileSync(join(root, "examples/combinatorics.ctea"), "utf8"), {}, (r) => r.ok === true || firstErr(r));
+await run("gcd, functions and relations", readFileSync(join(root, "examples/relations.ctea"), "utf8"), {}, (r) => r.ok === true || firstErr(r));
+await run("programs", readFileSync(join(root, "examples/programs.ctea"), "utf8"), {}, (r) => r.ok === true || firstErr(r));
+await run("recurrences", readFileSync(join(root, "examples/recurrences.ctea"), "utf8"), {}, (r) => r.ok === true || firstErr(r));
 process.exit(failures ? 1 : 0);

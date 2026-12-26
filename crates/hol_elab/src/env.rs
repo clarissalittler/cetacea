@@ -140,6 +140,9 @@ pub struct Env {
     theorem_order: Vec<Name>,
     /// Defining equations of recursive functions, by function name.
     equations: BTreeMap<Name, Vec<Thm>>,
+    /// For a function defined from two earlier values, the equations
+    /// that evaluation uses: one constructor at a time.
+    stepwise: BTreeMap<Name, Vec<Thm>>,
     /// Definitions that `simp` and matching do not unfold; `unfold`
     /// still can. Used for `le`, whose computation rules are lemmas.
     opaque: BTreeSet<Name>,
@@ -175,6 +178,7 @@ impl Env {
             theorems: BTreeMap::new(),
             theorem_order: Vec::new(),
             equations: BTreeMap::new(),
+            stepwise: BTreeMap::new(),
             opaque: BTreeSet::new(),
             simp_lemmas: Vec::new(),
             tier: Tier::Fol,
@@ -342,6 +346,14 @@ impl Env {
 
     pub fn add_equations(&mut self, name: Name, thms: Vec<Thm>) {
         self.equations.insert(name, thms);
+    }
+
+    pub fn add_stepwise_equations(&mut self, name: Name, thms: Vec<Thm>) {
+        self.stepwise.insert(name, thms);
+    }
+
+    pub fn stepwise_equations(&self) -> impl Iterator<Item = (&Name, &Vec<Thm>)> {
+        self.stepwise.iter()
     }
 
     /// True when the current proof must cite the equations of recursive

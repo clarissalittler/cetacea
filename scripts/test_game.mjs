@@ -12,9 +12,11 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
 import {
-  checkLevel, counterexample, indexLevels, parameters, playTactic, pretty, readProofs, writeProofs,
+  checkLevel, counterexample, indexLevels, levelOfTheorem, paperProblem, parameters, playTactic, pretty, readProofs,
+  sentenceParts, shuffled, sideOf, writeProofs,
 } from "../web2/game-core.js";
 import { GAME } from "../web2/game-data.js";
+import { GAME as PROOFS } from "../web2/proofs-data.js";
 import { GAME as SETS } from "../web2/sets-data.js";
 
 const wasmPath = new URL("../target/wasm32-unknown-unknown/release/hol_wasm.wasm", import.meta.url);
@@ -40,8 +42,16 @@ async function check(source, options) {
 
 const levels = indexLevels(GAME);
 const setLevels = indexLevels(SETS);
-/** The game that a level belongs to, as the arguments that name it. */
-const place = (id) => (levels.has(id) ? [GAME, levels, levels.get(id)] : [SETS, setLevels, setLevels.get(id)]);
+const proofLevels = indexLevels(PROOFS);
+const everyGame = [[GAME, levels], [SETS, setLevels], [PROOFS, proofLevels]];
+/** The game and side of a theorem, as the arguments that name it. */
+const place = (name) => {
+  for (const [game, all] of everyGame) {
+    const found = levelOfTheorem(all, name);
+    if (found) return [game, all, sideOf(found.level, found.holds)];
+  }
+  throw new Error(`no level ${name}`);
+};
 const state = (id, body) => checkLevel(check, ...place(id), body);
 
 /** Type tactics one after another, each at the first open goal. */
@@ -57,9 +67,13 @@ async function type(id, ...tactics) {
 }
 
 test("every level opens with one goal and no errors", async () => {
-  for (const level of [...levels.values(), ...setLevels.values()]) {
-    const { errors, holes, passed } = await state(level.id, "sorry");
-    assert.deepEqual([errors, holes.length, passed], [[], 1, false], level.id);
+  for (const [, all] of everyGame) {
+    for (const level of all.values()) {
+      for (const id of level.disproof ? [level.id, `${level.id}_is_false`] : [level.id]) {
+        const { errors, holes, passed } = await state(id, "sorry");
+        assert.deepEqual([errors, holes.length, passed], [[], 1, false], id);
+      }
+    }
   }
 });
 
@@ -131,6 +145,15 @@ test("a goal that became false is noticed", async () => {
   assert.equal(await counterexample(check, GAME, levels, level, body, now.holes[0]), "x = 1, y = 0");
 });
 
+test("a wrong witness is noticed, with everything unpacked", async () => {
+  const { body, now } = await type(
+    "even_add_even", "unfold Even at ha", "unfold Even at hb", "obtain x hx := ha", "obtain y hy := hb",
+    "unfold Even", "exists x * y");
+  assert.match(
+    await counterexample(check, ...place("even_add_even"), body, now.holes[0]),
+    /^a = 2, b = 0, x = 1, y = 0$/);
+});
+
 test("saved files read back, and check outside the game", async () => {
   const solved = new Map([
     ["refl_first", "refl"],
@@ -154,8 +177,65 @@ test("statements are read and shown", () => {
   assert.equal(pretty("rewrite <- h"), "rewrite <- h");
 });
 
-test("the two games share no level", () => {
-  assert.deepEqual([...setLevels.keys()].filter((id) => levels.has(id)), []);
+test("the games share no level", () => {
+  const ids = everyGame.flatMap(([, all]) => [...all.keys()]);
+  assert.equal(new Set(ids).size, ids.length);
+});
+
+test("a claim can be settled only from the right side, and is never cited", async () => {
+  assert.ok((await type("tf_even_sum_is_false", "exists 1", "exists 1", "split", "decide", "decide")).now.passed);
+  const wrong = await type("tf_even_sum", "intro a b h", "decide");
+  assert.ok(wrong.error);
+  assert.ok(![wrong.error.message, ...wrong.error.notes].some((text) => text.includes("is false when")));
+  const cited = [...proofLevels.values()].flatMap((level) => level.available.levels);
+  assert.deepEqual(cited.filter((id) => proofLevels.get(id).disproof), []);
+});
+
+test("a saved file says which side of a claim was proved", async () => {
+  const { body } = await type("tf_even_sum_is_false", "exists 1", "exists 1", "split", "decide", "decide");
+  const solved = new Map([["tf_even_sum_is_false", body]]);
+  const file = writeProofs(PROOFS, proofLevels, solved, "Ada");
+  assert.match(file, /^theorem tf_even_sum_is_false : exists/m);
+  assert.deepEqual(readProofs(file), solved);
+  const result = await check(file, { path: "web/main.ctea" });
+  assert.deepEqual(result.diagnostics, []);
+});
+
+const EVEN_MUL = ["intro h", "obtain k hk := h", "exists k * b", "rewrite hk", "arith"];
+
+test("a claim inside a proof opens its own goal", async () => {
+  const { body, now } = await type("int_even_or_odd", "have h : mod(n, 2) = 0 \\/ mod(n, 2) = 1", "arith", "cases h");
+  assert.match(body, /^have h : .* := by\n  arith\ncases h with\n\| left h1 =>/);
+  assert.equal(now.holes.length, 2);
+});
+
+test("a finished proof is told in paragraphs", async () => {
+  const { now } = await type("int_even_mul", ...EVEN_MUL);
+  assert.deepEqual(now.paper, [{
+    depth: 0,
+    text: "Suppose `Even(a)`. We show `Even(a * b)`. Since `Even(a)`, there is some `k` with `a = 2 * k`. "
+      + "We take `k * b`, and show `a * b = 2 * (k * b)`. Since `a = 2 * k`, it is enough to show "
+      + "`(2 * k) * b = 2 * (k * b)`. This follows by algebra.",
+  }]);
+});
+
+test("a written proof has to have the right sentences, order and words", () => {
+  const { paper } = proofLevels.get("int_even_mul");
+  const right = paper.map((sentence, index) => ({
+    index, picks: sentenceParts(sentence).filter((part) => part.choices).map(({ choices }) => choices[0]),
+  }));
+  assert.equal(paperProblem(paper, right), null);
+  assert.deepEqual(paperProblem(paper, right.slice(0, 2)), { at: 2, missing: true });
+  assert.deepEqual(paperProblem(paper, [right[1], right[0]]), { at: 0 });
+  assert.deepEqual(paperProblem(paper, right.map((item) => ({ ...item, picks: [] }))), { at: 1, blank: 0 });
+  for (const [, all] of everyGame) {
+    for (const level of all.values()) {
+      if (!level.paper) continue;
+      const order = shuffled(level.paper.length, level.id);
+      assert.deepEqual([...order].sort((a, b) => a - b), level.paper.map((_, i) => i));
+      assert.ok(order.some((item, i) => item !== i));
+    }
+  }
 });
 
 test("goals about sets are shown in symbols, and can be typed in them", async () => {

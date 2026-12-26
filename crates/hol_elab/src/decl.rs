@@ -2,7 +2,7 @@
 //! command except theorem proofs (the tactic crate) and imports (the
 //! session).
 
-use hol_kernel::{CtorSpec, DatatypeSpec, Name, RecFunSpec, Term, Type};
+use hol_kernel::{CtorSpec, DatatypeSpec, Name, RecFunSpec, Term, Thm, Type};
 use hol_syntax::{Annotation, Command, Expr, Ident, Param, Span, Tier};
 
 use crate::diag::{fail, Diagnostic, Result};
@@ -566,6 +566,21 @@ fn elab_defrec(
 
     let f = Term::constant(env.theory().signature(), qualified.clone(), fn_ty.clone())
         .map_err(|e| kernel_err(span, e))?;
+    if arms.iter().any(|arm| arm.ctor.name == "+2") {
+        let thms = two_step(
+            env,
+            &f,
+            &term_params,
+            rec_arg,
+            &scope,
+            &result_ty,
+            arms,
+            span,
+        )?;
+        env.add_equations(qualified.clone(), thms);
+        env.note_declaration(qualified.clone());
+        return Ok(vec![qualified]);
+    }
     let mut equations = Vec::new();
     for arm in arms {
         let ctor_name = env
@@ -654,4 +669,196 @@ fn elab_defrec(
     env.add_equations(qualified.clone(), thms);
     env.note_declaration(qualified.clone());
     Ok(vec![qualified])
+}
+
+/// Replaces every call `f(.., k + 1, ..)` in `t` by `next(.., k, ..)`.
+fn use_next(t: &Term, f: &Term, next: &Term, rec_arg: usize, k: &Term) -> hol_kernel::Result<Term> {
+    let (head, args) = t.strip_app();
+    if head == f && args.len() > rec_arg {
+        let after_k = |arg: &Term| {
+            let (op, parts) = arg.strip_app();
+            match parts.as_slice() {
+                [a] => op.is_const_named("succ") && *a == k,
+                [a, one] => {
+                    op.is_const_named("add")
+                        && *a == k
+                        && crate::num::numeral_value(one).is_some_and(|n| n == 1u32.into())
+                }
+                _ => false,
+            }
+        };
+        if after_k(args[rec_arg]) {
+            let mut parts = Vec::new();
+            for (i, arg) in args.iter().enumerate() {
+                parts.push(match i == rec_arg {
+                    true => k.clone(),
+                    false => use_next(arg, f, next, rec_arg, k)?,
+                });
+            }
+            return Term::apps(next, &parts);
+        }
+    }
+    if let Some((g, x)) = t.as_app() {
+        return Term::app(
+            &use_next(g, f, next, rec_arg, k)?,
+            &use_next(x, f, next, rec_arg, k)?,
+        );
+    }
+    if t.is_lam() {
+        let avoid = t.free_var_names();
+        if let Some((var, body)) = t.open_fresh(&avoid) {
+            return Term::lam(&var, &use_next(&body, f, next, rec_arg, k)?);
+        }
+    }
+    Ok(t.clone())
+}
+
+/// A function given by `0`, `1` and `k + 2`, where the last case may use
+/// both earlier values. The kernel only knows recursion on one step, so
+/// this defines `f` together with the function `n => f(n + 1)`, and
+/// proves the three equations as they were written.
+#[allow(clippy::too_many_arguments)]
+fn two_step(
+    env: &mut Env,
+    f: &Term,
+    params: &[(Name, Type)],
+    rec_arg: usize,
+    scope: &Scope,
+    result_ty: &Type,
+    arms: &[hol_syntax::RecArm],
+    span: Span,
+) -> Result<Vec<Thm>> {
+    let names: Vec<&str> = arms.iter().map(|arm| arm.ctor.name.as_str()).collect();
+    if names != ["zero", "1", "+2"] || params[rec_arg].1 != Type::con("Nat", vec![]) {
+        fail!(
+            span,
+            "a definition with the case `k + 2` recurses on a `Nat` and has the cases `0`, `1` and `k + 2`, in that order"
+        );
+    }
+    let fail_with = |e| kernel_err(span, e);
+    let (name, ty) = f.as_const().expect("a constant");
+    let (name, ty) = (name.clone(), ty.clone());
+    let next_name = Name::new(&format!("{name}.next"));
+    env.theory_mut()
+        .new_const(next_name.clone(), ty.clone())
+        .map_err(fail_with)?;
+    let next =
+        Term::constant(env.theory().signature(), next_name.clone(), ty).map_err(fail_with)?;
+
+    let k_name = &arms[2].binders[0];
+    let clashes = |(i, (n, _)): (usize, &(Name, Type))| i != rec_arg && n.as_str() == k_name.name;
+    if params.iter().enumerate().any(clashes) {
+        fail!(k_name.span, "`{}` is already a parameter", k_name.name);
+    }
+    let k = Term::free(k_name.name.as_str(), params[rec_arg].1.clone());
+    let mut bodies = Vec::new();
+    for arm in arms {
+        let mut arm_scope = scope.clone();
+        if !arm.binders.is_empty() {
+            arm_scope.push(k.clone());
+        }
+        let mut elab = Elab::new(env);
+        let body = elab.expr(&mut arm_scope, &arm.body, Some(result_ty))?;
+        bodies.push(elab.finish(&body, arm.body.span())?);
+    }
+    let zero = env.theory().generic_constant("zero").map_err(fail_with)?;
+    let succ = env.theory().generic_constant("succ").map_err(fail_with)?;
+    let succ_k = Term::app(&succ, &k).map_err(fail_with)?;
+    let call = |g: &Term, n: &Term| {
+        let args: Vec<Term> = params
+            .iter()
+            .enumerate()
+            .map(|(i, (name, ty))| match i == rec_arg {
+                true => n.clone(),
+                false => Term::free(name.clone(), ty.clone()),
+            })
+            .collect();
+        Term::apps(g, &args)
+    };
+    let step = use_next(&bodies[2], f, &next, rec_arg, &k).map_err(fail_with)?;
+    // In the order of the parameters, as `new_recfun` leaves them.
+    let vars = |with_k: bool| -> Vec<Term> {
+        params
+            .iter()
+            .enumerate()
+            .filter_map(|(i, (name, ty))| match i == rec_arg {
+                true => with_k.then(|| k.clone()),
+                false => Some(Term::free(name.clone(), ty.clone())),
+            })
+            .collect()
+    };
+    let equation =
+        |lhs: Term, rhs: &Term, with_k: bool| Term::foralls(&vars(with_k), &Term::eq(&lhs, rhs)?);
+    let build = || -> hol_kernel::Result<[Vec<Term>; 2]> {
+        Ok([
+            vec![
+                equation(call(f, &zero)?, &bodies[0], false)?,
+                equation(call(f, &succ_k)?, &call(&next, &k)?, true)?,
+            ],
+            vec![
+                equation(call(&next, &zero)?, &bodies[1], false)?,
+                equation(call(&next, &succ_k)?, &step, true)?,
+            ],
+        ])
+    };
+    let [of_f, of_next] = build().map_err(fail_with)?;
+    let thms = env
+        .theory_mut()
+        .new_recfun(&[
+            RecFunSpec {
+                name: name.clone(),
+                rec_arg,
+                equations: of_f,
+            },
+            RecFunSpec {
+                name: next_name.clone(),
+                rec_arg,
+                equations: of_next,
+            },
+        ])
+        .map_err(fail_with)?;
+    env.add_stepwise_equations(name, thms[..2].to_vec());
+    env.add_stepwise_equations(next_name, thms[2..].to_vec());
+
+    let derive = || -> hol_kernel::Result<Vec<Thm>> {
+        let at = |thm: &Thm, n: Option<&Term>| {
+            let mut args = vars(true);
+            match n {
+                Some(n) => args[rec_arg] = n.clone(),
+                None => drop(args.remove(rec_arg)),
+            }
+            hol_kernel::spec(thm, &args)
+        };
+        // f(1) = next(0) = b
+        let one = hol_kernel::trans(&at(&thms[1], Some(&zero))?, &at(&thms[2], None)?)?;
+        // f(k + 2) = next(k + 1) = step, with next(k) turned back to f(k + 1)
+        let two = hol_kernel::trans(&at(&thms[1], Some(&succ_k))?, &at(&thms[3], Some(&k))?)?;
+        let hole = Term::free("next value", result_ty.clone());
+        let next_k = call(&next, &k)?;
+        let (lhs, rhs) = two.concl().dest_eq().expect("an equation");
+        let template = Term::lam(&hole, &Term::eq(lhs, &replace(rhs, &next_k, &hole)?)?)?;
+        let back = hol_kernel::sym(&at(&thms[1], Some(&k))?)?;
+        let two = hol_kernel::subst(&back, &template, &two)?;
+        Ok(vec![
+            thms[0].clone(),
+            hol_kernel::generalize(&vars(false), &one)?,
+            hol_kernel::generalize(&vars(true), &two)?,
+        ])
+    };
+    derive().map_err(fail_with)
+}
+
+fn replace(t: &Term, from: &Term, to: &Term) -> hol_kernel::Result<Term> {
+    if t == from {
+        return Ok(to.clone());
+    }
+    if let Some((g, x)) = t.as_app() {
+        return Term::app(&replace(g, from, to)?, &replace(x, from, to)?);
+    }
+    if t.is_lam() {
+        if let Some((var, body)) = t.open_fresh(&t.free_var_names()) {
+            return Term::lam(&var, &replace(&body, from, to)?);
+        }
+    }
+    Ok(t.clone())
 }

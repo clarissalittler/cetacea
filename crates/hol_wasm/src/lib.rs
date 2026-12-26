@@ -108,6 +108,16 @@ pub fn standard_library() -> VirtualFs {
         "lib/language.ctea",
         include_str!("../../../lib/language.ctea"),
     );
+    fs.add("lib/gcd.ctea", include_str!("../../../lib/gcd.ctea"));
+    fs.add(
+        "lib/function.ctea",
+        include_str!("../../../lib/function.ctea"),
+    );
+    fs.add(
+        "lib/relation.ctea",
+        include_str!("../../../lib/relation.ctea"),
+    );
+    fs.add("lib/hoare.ctea", include_str!("../../../lib/hoare.ctea"));
     fs.add("lib/reals.ctea", include_str!("../../../lib/reals.ctea"));
     fs.add(
         "lib/probability.ctea",

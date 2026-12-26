@@ -10,6 +10,8 @@ pub mod arith;
 pub mod assignment;
 pub mod finite;
 pub mod fol;
+mod numeric;
+mod paper;
 pub mod policy;
 pub mod prelude;
 pub use analysis::{
@@ -297,6 +299,8 @@ pub struct CheckResult {
     pub policy: Policy,
     /// Normalized direct imports in source order, with mapped library paths under std/.
     pub root_imports: Vec<String>,
+    /// The file's own definitions and other declarations, as written.
+    pub root_setup: Vec<String>,
     pub decls: Vec<Decl>,
     pub diagnostics: Vec<Diag>,
     pub violations: Vec<String>,
@@ -453,6 +457,7 @@ pub struct Session<'f> {
     opts: Options,
     env: Env,
     loaded: BTreeSet<String>,
+    root_setup: Vec<String>,
     root_imports: Vec<String>,
     decls: Vec<Decl>,
     diagnostics: Vec<Diag>,
@@ -486,6 +491,7 @@ impl<'f> Session<'f> {
             env,
             loaded: BTreeSet::new(),
             root_imports: Vec::new(),
+            root_setup: Vec::new(),
             decls: Vec::new(),
             diagnostics: Vec::new(),
             steps: BTreeMap::new(),
@@ -503,6 +509,7 @@ impl<'f> Session<'f> {
         CheckResult {
             policy: self.opts.policy,
             root_imports: self.root_imports,
+            root_setup: self.root_setup,
             decls: self.decls,
             diagnostics: self.diagnostics,
             violations,
@@ -779,6 +786,7 @@ impl<'f> Session<'f> {
         if self.env.importing {
             self.check_commands(path, &parsed.file.commands);
         } else {
+            self.root_setup = assignment::setup_text(source, &parsed.file.commands);
             self.check_root(path, &parsed.file.commands);
         }
     }

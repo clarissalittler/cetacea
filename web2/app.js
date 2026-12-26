@@ -183,7 +183,7 @@ let lastLine = 0;
 
 // Only mark visible text. A comment consumes the rest of its line.
 const syntax = new MatchDecorator({
-  regexp: /--.*|\b(?:sorry|admit|theorem|by|logic|mode|import|def|defrec|data|sort|pred|axiom|intro|exact|apply|split|refl|cases|rewrite|unfold|simp|decide|left|right|trivial|induction|have|show|calc|obtain|assumption|contradiction|funext|by_cases|by_contra|exfalso|revert|show_goal)\b/g,
+  regexp: /--.*|\b(?:sorry|admit|theorem|by|logic|mode|import|def|defrec|data|sort|pred|axiom|intro|exact|apply|split|refl|cases|rewrite|unfold|simp|decide|left|right|trivial|induction|strong_induction|have|show|calc|obtain|assumption|contradiction|funext|by_cases|by_contra|exfalso|revert|show_goal)\b/g,
   decoration: ([word]) => Decoration.mark({
     class: word.startsWith("--") ? "cm-comment" : /^(sorry|admit)$/.test(word) ? "cm-hole" : "cm-keyword",
   }),
@@ -597,9 +597,10 @@ function disclosure(label) {
 function renderExplanation(theorem, current) {
   const all = disclosure("Full proof");
   const kernel = disclosure("Kernel details");
-  const [previousProof, previousKernel] = explanationEl.querySelectorAll("details");
-  all.open = previousProof?.open ?? !current;
-  kernel.open = previousKernel?.open ?? false;
+  const previous = explanationEl.querySelectorAll("details");
+  const wasOpen = (label) => [...previous].find((d) => d.querySelector("summary").textContent === label)?.open;
+  all.open = wasOpen("Full proof") ?? !current;
+  kernel.open = wasOpen("Kernel details") ?? false;
   explanationEl.replaceChildren();
   if (current) {
     const reason = document.createElement("p");
@@ -628,6 +629,23 @@ function renderExplanation(theorem, current) {
     }
   }
   explanationEl.append(all);
+  if (theorem.paper.length) {
+    const paper = disclosure("As a written proof");
+    paper.open = wasOpen("As a written proof") ?? false;
+    for (const { depth, text } of theorem.paper) {
+      const paragraph = document.createElement("p");
+      paragraph.className = "written";
+      paragraph.style.marginLeft = `${1.2 * depth}rem`;
+      for (const part of text.split(/(`[^`]+`|\*\*[^*]+\*\*)/).filter(Boolean)) {
+        const tag = part.startsWith("`") ? "code" : part.startsWith("**") ? "strong" : "span";
+        const piece = document.createElement(tag);
+        piece.textContent = tag === "span" ? part : part.replace(/^(`|\*\*)|(`|\*\*)$/g, "");
+        paragraph.append(piece);
+      }
+      paper.append(paragraph);
+    }
+    explanationEl.append(paper);
+  }
   if (kernel.childElementCount > 1) explanationEl.append(kernel);
 }
 

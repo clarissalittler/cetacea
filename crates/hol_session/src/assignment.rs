@@ -6,6 +6,7 @@
 
 use hol_elab::TheoremInfo;
 use hol_kernel::{Name, Term, TermView, Type};
+use hol_syntax::Command;
 use serde::{Deserialize, Serialize};
 
 use crate::{CheckResult, Decl, DeclStatus, Policy};
@@ -125,6 +126,11 @@ pub struct Manifest {
     /// Omitted means unrestricted. An explicit empty list forbids imports.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub allowed_imports: Option<Vec<String>>,
+    /// Definitions and other declarations the theorems are about, as they
+    /// were written, without comments. Changing one would change what the
+    /// theorems say. Older manifests have none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub setup: Vec<String>,
     #[serde(default)]
     pub theorems: Vec<ManifestTheorem>,
 }
@@ -142,6 +148,32 @@ pub struct AssignmentReport {
     pub violations: Vec<String>,
     pub theorems: Vec<AssignmentTheoremStatus>,
     pub complete: bool,
+}
+
+/// The declarations of a file other than imports, modes and theorems, each
+/// on one line.
+pub(crate) fn setup_text(source: &str, commands: &[Command]) -> Vec<String> {
+    let lines: Vec<&str> = source.lines().collect();
+    let start = |cmd: &Command| (cmd.span().line.saturating_sub(1) as usize).min(lines.len());
+    let mut out = Vec::new();
+    for (i, cmd) in commands.iter().enumerate() {
+        if matches!(
+            cmd,
+            Command::Import { .. }
+                | Command::Logic(..)
+                | Command::Mode(..)
+                | Command::Theorem { .. }
+        ) {
+            continue;
+        }
+        let end = commands.get(i + 1).map_or(lines.len(), start);
+        let words: Vec<&str> = lines[start(cmd)..end.max(start(cmd))]
+            .iter()
+            .flat_map(|line| line.split("--").next().unwrap_or("").split_whitespace())
+            .collect();
+        out.push(words.join(" "));
+    }
+    out
 }
 
 /// Builds a manifest from a checked skeleton: every root theorem's
@@ -168,6 +200,7 @@ pub fn manifest_with_policy(
             ..policy
         },
         allowed_imports: Some(result.root_imports.clone()),
+        setup: result.root_setup.clone(),
         theorems: result
             .decls
             .iter()
@@ -191,6 +224,13 @@ pub fn check_manifest(result: &CheckResult, manifest: &Manifest) -> AssignmentRe
                     "the import `{import}` is not allowed in this assignment"
                 ));
             }
+        }
+    }
+    for expected in &manifest.setup {
+        if !result.root_setup.contains(expected) {
+            violations.push(format!(
+                "a definition of the assignment was changed or removed: `{expected}`"
+            ));
         }
     }
     let mut theorems = Vec::new();
