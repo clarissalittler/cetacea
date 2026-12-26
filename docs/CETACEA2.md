@@ -284,6 +284,21 @@ and extend them. Proof Worlds has 75 levels on the proofs of the courses:
 parity, divisibility, recurrences, functions and relations, with claims that
 may be true or false; see [PROOF_WORLDS.md](PROOF_WORLDS.md).
 
+### Practice problems
+
+`web2/practice.html` has problems on the topics that are computations rather
+than proofs: truth tables, Euclid's algorithm with a trace, adjacency
+matrices and counting walks, minimum spanning trees by Kruskal's or Prim's
+algorithm, and expected value. It makes a new problem each time, checks the
+steps as well as the answer, and says where the first mistake is.
+
+A link such as `practice.html#euclid/1234` always leads to the same problem.
+Students cannot enter a problem of their own, so the page will not do their
+homework. Nothing is graded or sent anywhere.
+
+The problems and the checks are in `web2/practice-core.js`, and
+`scripts/test_practice.mjs` tests them on many problems of each kind.
+
 ## Sets in symbols
 
 Sets can be typed in words or in symbols: `inter(A, B)` or `A ∩ B`,

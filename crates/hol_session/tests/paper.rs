@@ -101,3 +101,23 @@ theorem b (P : Prop) : P -> P := by
     // Citing an open theorem leaves this proof complete in itself.
     assert_eq!(analysis.theorems[1].paper.len(), 1);
 }
+
+#[test]
+fn an_example_from_an_existential_is_introduced_by_name() {
+    let told = paper(
+        "logic fol
+sort Person
+theorem first (P : Person -> Prop) (Q : Person -> Prop) : (exists x : Person, P(x) /\\ Q(x)) -> exists x : Person, P(x) := by
+  intro h
+  cases h with
+  | intro x hx =>
+      exists x
+      exact hx.left
+",
+    );
+    let text: String = told.into_iter().map(|(_, text)| text + "\n").collect();
+    assert!(
+        text.contains("So there is some `x` with `P(x) /\\ Q(x)`."),
+        "{text}"
+    );
+}

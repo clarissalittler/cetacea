@@ -11,7 +11,7 @@ levels are about the shape of an argument.
 | `divides` | 7 | divisibility | CS 250, Module 5 |
 | `true_or_false` | 9 | prove a claim or find a counterexample | CS 250, Modules 5 and 6 |
 | `remainders` | 5 | cases by remainder | CS 250, Module 6 |
-| `impossible` | 6 | contradiction and contrapositive | CS 250, Modules 6 and 7 |
+| `impossible` | 6 | contradiction and contrapositive | CS 250, Module 7 |
 | `euclid` | 9 | Euclid's algorithm, combinations | CS 250, Module 7 |
 | `recurrences` | 8 | sums, induction, strong induction | CS 250, Modules 8 and 9 |
 | `functions` | 8 | one-to-one, onto, composition | CS 251 |

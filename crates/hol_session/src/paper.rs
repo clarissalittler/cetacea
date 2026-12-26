@@ -301,6 +301,19 @@ fn formulas(hyps: &[&(String, String)]) -> String {
     )
 }
 
+/// `x : Int` and `P(x)` as "`x` with `P(x)`".
+fn names_with(vars: &[&String], hyps: &[&(String, String)]) -> String {
+    let names: Vec<String> = vars
+        .iter()
+        .map(|var| code(var.split(':').next().unwrap_or(var).trim()))
+        .collect();
+    if hyps.is_empty() {
+        join(&names)
+    } else {
+        format!("{} with {}", join(&names), formulas(hyps))
+    }
+}
+
 /// The start of one case.
 fn arm_opening(
     head: &str,
@@ -350,7 +363,11 @@ fn arm_opening(
     };
     if count == 1 {
         if !hyps.is_empty() {
-            add(format!("So we have {}.", formulas(&hyps)));
+            if vars.is_empty() {
+                add(format!("So we have {}.", formulas(&hyps)));
+            } else {
+                add(format!("So there is some {}.", names_with(&vars, &hyps)));
+            }
         }
         return text;
     }
@@ -515,16 +532,7 @@ fn sentence(step: &Step, nested: bool) -> String {
             if vars.is_empty() {
                 return format!("{cited}, we have {}.", formulas(&hyps));
             }
-            let names: Vec<String> = vars
-                .iter()
-                .map(|var| code(var.split(':').next().unwrap_or(var).trim()))
-                .collect();
-            let such = if hyps.is_empty() {
-                String::new()
-            } else {
-                format!(" with {}", formulas(&hyps))
-            };
-            format!("{cited}, there is some {}{such}.", join(&names))
+            format!("{cited}, there is some {}.", names_with(&vars, &hyps))
         }
         "exists" | "use" if closed => format!("Taking {} shows {}.", code(rest), code(goal)),
         "exists" | "use" => format!("We take {}, and show {}.", code(rest), code(next)),

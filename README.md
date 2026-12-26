@@ -28,6 +28,8 @@ compatibility, and argument type compatibility.
   Worlds has the proofs of CS 250 and 251, from parity to relations, with
   claims that may be false (levels in `game/proofs`, guide in
   `docs/PROOF_WORLDS.md`).
+- `web2/practice.html`: practice problems on truth tables, Euclid's algorithm,
+  adjacency matrices, spanning trees and expected value.
 - `docs/USAGE.md`: language and proving guide.
 - `docs/DESIGN_AND_CODE.md`: implementation and design guide.
 - `docs/DISCRETE_MATH_GAP_AUDIT.md`: curriculum coverage audit and staged
